@@ -1,4 +1,3 @@
-using System.Linq;
 using System.Diagnostics.CodeAnalysis;
 using Verse.AI.Group;
 
@@ -18,8 +17,8 @@ public static class PawnUnloadChecker
 			return;
 		}
 
-		var tracked = pawn.HauledToInventoryComp()?.GetHashSet();
-		if (tracked == null || !tracked.Any(pawn.inventory.innerContainer.Contains))
+		var tracked = pawn.HauledToInventoryComp();
+		if (tracked == null || tracked.IsEmpty())
 		{
 			return;
 		}

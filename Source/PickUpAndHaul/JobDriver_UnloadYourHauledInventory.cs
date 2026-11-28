@@ -176,6 +176,12 @@ public class JobDriver_UnloadYourHauledInventory : JobDriver
 		var pendingDrops = hauledToInventoryComp.GetHashSet();
 		var innerPawnContainer = pawn.inventory.innerContainer;
 		var inventory = new HashSet<Thing>(innerPawnContainer);
+		if (trackedItemsOnly)
+		{
+			// Drop stale references so they cannot trigger another bedtime job or match personal gear.
+			pendingDrops.RemoveWhere(thing => !inventory.Contains(thing));
+		}
+
 		var candidates = new List<(Thing,IntVec3,IHaulDestination)>(innerPawnContainer.Count);
 		(Thing, IntVec3, IHaulDestination) instantDropCandidate = default;
 		var pickFirstMatch = !Settings.ScanForClosestBestDestination;
@@ -191,12 +197,6 @@ public class JobDriver_UnloadYourHauledInventory : JobDriver
 			}
 			else
 			{
-				// Bedtime unloading must not substitute a personal item for a stale haul entry.
-				if (trackedItemsOnly)
-				{
-					continue;
-				}
-
 				//merged partially picked up stacks get a different thingID in inventory
 				//we have no method of grabbing the newly generated thingID. This is the solution to that.
 				hauledToInventoryComp.UnregisterHauledItem(thing);
