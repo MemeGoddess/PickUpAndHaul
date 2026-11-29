@@ -281,25 +281,14 @@ public class JobDriver_UnloadYourHauledInventory : JobDriver
 
 	private static int PickNearestInCellList(IReadOnlyList<IntVec3> destinations, Pawn pawn, Thing thingToPlace)
 	{
-		var best = -1;
-		var bestDistance = int.MaxValue;
-		var map = pawn.Map;
 		var from = pawn.Position;
-		for (var i = 0; i < destinations.Count; i++)
-		{
-			var cell = destinations[i];
-			var distance = (cell - from).LengthHorizontalSquared;
-			// Use RimWorld's storage checks for both empty cells and cells with room to stack.
-			if (distance >= bestDistance || !StoreUtility.IsGoodStoreCell(cell, map, thingToPlace, pawn, pawn.Faction))
-			{
-				continue;
-			}
-
-			bestDistance = distance;
-			best = i;
-		}
-
-		return best;
+		var map = pawn.Map;
+		var bestCellIndex = destinations
+			.Select((cell, index) => (cell, index))
+			.OrderBy(x => x.cell.DistanceToSquared(from))
+			.FirstOrFallback(x => StoreUtility.IsGoodStoreCell(x.Item1, map, thingToPlace, pawn, pawn.Faction), (IntVec3.Zero, -1));
+		
+		return bestCellIndex.Item2;
 	}
 
 	private static int PickNearest(IReadOnlyList<(Thing,IntVec3, IHaulDestination)> destinations, IntVec3 from)
