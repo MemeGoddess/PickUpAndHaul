@@ -382,7 +382,58 @@ static class HarmonyPatches
 		       && carryTracker.TryDropCarriedThing(dropLoc, count, mode, out resultingThing, placedAction);
 	}
 
-	private static readonly Dictionary<MethodInfo, MethodInfo> StashToInventoryOnDrop = new()
+	private delegate bool TryDropCarriedThingDelegate(Pawn_CarryTracker carryTracker, IntVec3 dropLoc, ThingPlaceMode mode, out Thing resultingThing, Action<Thing, int> placedAction);
+
+	// CommonSense replaces the TryDropCarriedThing call in Pawn_JobTracker.CleanupCurrentJob with
+	// PCT.SneakyMoveToInventory, an instance method on its Pawn_CarryTracker subclass with the same signature.
+	private static readonly MethodInfo m_CommonSenseSneakyMoveToInventory = AccessTools.Method("CommonSense.PCT:SneakyMoveToInventory");
+
+	private static readonly TryDropCarriedThingDelegate CommonSenseSneakyMoveToInventory = CreateCommonSenseSneakyMoveToInventory();
+
+	// The call is emitted through a DynamicMethod because the receiver is a plain Pawn_CarryTracker,
+	// which Delegate.CreateDelegate rejects for an instance method declared on a subclass.
+	private static TryDropCarriedThingDelegate CreateCommonSenseSneakyMoveToInventory()
+	{
+		if (m_CommonSenseSneakyMoveToInventory == null)
+		{
+			return null;
+		}
+
+		var dynamicMethod = new DynamicMethod("PUAH_CommonSenseSneakyMoveToInventory", typeof(bool), [
+			typeof(Pawn_CarryTracker), typeof(IntVec3), typeof(ThingPlaceMode), typeof(Thing).MakeByRefType(), typeof(Action<Thing, int>),
+		], typeof(HarmonyPatches).Module, true);
+		var il = dynamicMethod.GetILGenerator();
+		il.Emit(OpCodes.Ldarg_0);
+		il.Emit(OpCodes.Ldarg_1);
+		il.Emit(OpCodes.Ldarg_2);
+		il.Emit(OpCodes.Ldarg_3);
+		il.Emit(OpCodes.Ldarg_S, (byte)4);
+		il.Emit(OpCodes.Call, m_CommonSenseSneakyMoveToInventory);
+		il.Emit(OpCodes.Ret);
+		return (TryDropCarriedThingDelegate)dynamicMethod.CreateDelegate(typeof(TryDropCarriedThingDelegate));
+	}
+
+	private static bool TryStashToInventoryOrCommonSenseMove(Pawn_CarryTracker carryTracker, IntVec3 dropLoc, ThingPlaceMode mode, out Thing resultingThing, Action<Thing, int> placedAction)
+	{
+		resultingThing = null;
+		return !carryTracker.pawn.TryAddItemToInventoryForStashing(carryTracker.CarriedThing)
+		       && CommonSenseSneakyMoveToInventory(carryTracker, dropLoc, mode, out resultingThing, placedAction);
+	}
+
+	private static readonly Dictionary<MethodInfo, MethodInfo> StashToInventoryOnDrop = CreateStashToInventoryOnDropMap();
+
+	private static Dictionary<MethodInfo, MethodInfo> CreateStashToInventoryOnDropMap()
+	{
+		var map = CreateVanillaStashToInventoryOnDropMap();
+		if (CommonSenseSneakyMoveToInventory != null)
+		{
+			map.Add(m_CommonSenseSneakyMoveToInventory, AccessTools.Method(typeof(HarmonyPatches), nameof(TryStashToInventoryOrCommonSenseMove)));
+		}
+
+		return map;
+	}
+
+	private static Dictionary<MethodInfo, MethodInfo> CreateVanillaStashToInventoryOnDropMap() => new()
 	{
 		{
 			AccessTools.Method(typeof(Pawn_CarryTracker), nameof(Pawn_CarryTracker.TryDropCarriedThing), [
