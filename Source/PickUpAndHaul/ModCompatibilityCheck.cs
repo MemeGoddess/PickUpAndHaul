@@ -13,4 +13,6 @@ public static class ModCompatibilityCheck
 		|| ModsConfig.ActiveModsInLoadOrder.Any(m => m.Name == "Core SK");
 
 	public static bool HCSKIsActive { get; } = ModsConfig.ActiveModsInLoadOrder.Any(m => m.Name == "Core SK");
+
+	public static bool CommonSenseIsActive { get; } = ModLister.AnyModActiveNoSuffix(["avilmask.commonsense"]);
 }
