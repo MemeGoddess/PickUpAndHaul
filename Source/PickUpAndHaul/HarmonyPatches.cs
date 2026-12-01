@@ -94,6 +94,10 @@ static class HarmonyPatches
 		// mech/animal idle
 		harmony.Patch(original: AccessTools.Method(typeof(JobGiver_Wander), nameof(JobGiver_Wander.TryGiveJob)),
 			postfix: new HarmonyMethod(typeof(HarmonyPatches), nameof(Idle_Postfix)));
+		
+		// pawn sleep
+		harmony.Patch(original: AccessTools.Method(typeof(JobGiver_GetRest), nameof(JobGiver_GetRest.TryGiveJob)),
+			prefix: new HarmonyMethod(typeof(HarmonyPatches), nameof(Idle_Prefix)));
 
 		harmony.Patch(original: AccessTools.Method(typeof(ITab_Pawn_Gear), nameof(ITab_Pawn_Gear.DrawThingRow)),
 			transpiler: new HarmonyMethod(typeof(HarmonyPatches), nameof(GearTabHighlightTranspiler)));
@@ -210,6 +214,22 @@ static class HarmonyPatches
 	}
 
 	public static void Idle_Postfix(Pawn pawn) => pawn.CheckIfPawnShouldUnloadInventory(true);
+
+	public static bool Idle_Prefix(Pawn pawn, ref Job __result)
+	{
+		if (pawn.Downed || 
+		    pawn.InMentalState || 
+		    pawn.needs.rest.CurCategory == RestCategory.Exhausted ||
+		    HealthAIUtility.ShouldSeekMedicalRestUrgent(pawn))
+			return true;
+		
+		var job = pawn.CheckIfPawnShouldUnloadInventoryAsJob(true);
+		if (job == null)
+			return true;
+
+		__result = job;
+		return false;
+	} 
 
 	public static void GetEnergy_Charger_Postfix(Pawn pawn) => pawn.CheckIfPawnShouldUnloadInventory();
 
