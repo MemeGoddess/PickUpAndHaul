@@ -519,7 +519,7 @@ static class HarmonyPatches
 		if (matcher.IsInvalid)
 		{
 			// Using ThrowIfInvalid breaks patching for the entire method which gives false positives for other mods
-			Verse.Log.Error("[PickUpAndHaul] Unable to find entry point for patching bill item count - patch 1");
+			Verse.Log.Error($"[PickUpAndHaul] {original.DeclaringType}:{original.Name} - Unable to find entry point for patching bill item count - patch 1");
 			return matcher.Instructions();
 		}
 
@@ -547,7 +547,7 @@ static class HarmonyPatches
 		{
 			var lastError = Traverse.Create(matcher).Field<string>("lastError").Value;
 			// Using ThrowIfInvalid breaks patching for the entire method which gives false positives for other mods
-			Verse.Log.Error($"[PickUpAndHaul] Unable to find entry point for patching bill item count - patch 2\n{lastError}" );
+			Verse.Log.Error($"[PickUpAndHaul] {original.DeclaringType}:{original.Name} - Unable to find entry point for patching bill item count - patch 2\n{lastError}" );
 			return matcher.Instructions();
 		}
 
