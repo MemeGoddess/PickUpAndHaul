@@ -46,6 +46,12 @@ public static class InventoryUtilities
 		}
 
 		public bool TryAddItemToInventory(Thing thing, int pickupCount, out int remainingToPickup, bool tooHeavyMsg = true)
+			=> pawn.TryAddToInventory(thing, pickupCount, out remainingToPickup, tooHeavyMsg, requireWholeStack: false);
+
+		internal bool TryStashProductionOutput(Thing product)
+			=> product != null && pawn.TryAddToInventory(product, product.stackCount, out _, tooHeavyMsg: false, requireWholeStack: true);
+
+		private bool TryAddToInventory(Thing thing, int pickupCount, out int remainingToPickup, bool tooHeavyMsg, bool requireWholeStack)
 		{
 			remainingToPickup = 0;
 			var inventory = pawn.inventory.innerContainer;
@@ -82,7 +88,8 @@ public static class InventoryUtilities
 			}
 			// non-player pawns might have reduced the stack-count
 			countToPickUp = Mathf.Min(countToPickUp, thing.stackCount);
-			if (countToPickUp <= 0)
+			// A new product has no map or owner to retain a remainder. Let vanilla place it intact.
+			if (countToPickUp <= 0 || (requireWholeStack && countToPickUp < thing.stackCount))
 			{
 				remainingToPickup = 0;
 				if (tooHeavyMsg)
