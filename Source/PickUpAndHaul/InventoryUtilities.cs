@@ -112,6 +112,9 @@ public static class InventoryUtilities
 			CompatHelper.UpdateInventory(pawn);
 
 			Log.Message($"{pawn} stash {thing}:{countToPickUp} into inventory");
+			
+			if (!thing.Spawned && thing != splitThing && thing.stackCount > 0)
+				return false;
 
 			return true;
 		}
