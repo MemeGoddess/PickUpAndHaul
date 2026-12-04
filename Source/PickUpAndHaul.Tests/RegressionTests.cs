@@ -207,4 +207,35 @@ public class RegressionTests
 			return true;
 		});
 	}
+
+	[Test]
+	public void MiningStashesOnlyWholeYields([Parameters(0f, 0.5f, 1f)] float fractionThatFits)
+	{
+		using var miningStash = new ScopedFieldRollback<Settings, bool>(Modbase.Settings, "_stashOnMiningFinish", true);
+		var map = Find.CurrentMap;
+		var cell = map.Center + new IntVec3(0, 0, 10);
+		var ore = (Mineable)GenSpawn.Spawn(ThingDef.Named("MineableSteel"), cell, map);
+		var expectedYield = ore.def.building.EffectiveMineableYield;
+		var roomForSteel = (int)(expectedYield * fractionThatFits);
+
+		var load = ThingMaker.MakeThing(ThingDefOf.Steel);
+		var miner = TestPawns.Worker.WithLocation(cell + IntVec3.South)
+			.WithValidator(pawn => MassUtility.CountToPickUpUntilOverEncumbered(pawn, load) > roomForSteel).Spawn();
+		var inventory = miner.inventory.innerContainer;
+		load.stackCount = MassUtility.CountToPickUpUntilOverEncumbered(miner, load) - roomForSteel;
+		Expect.IsTrue(inventory.TryAdd(load));
+		Expect.AreEqual(roomForSteel, MassUtility.CountToPickUpUntilOverEncumbered(miner, load));
+		var carriedBefore = inventory.TotalStackCountOfDef(ThingDefOf.Steel);
+
+		// Credit the full ore at 100% yield, independent of the generated miner's stats.
+		ore.Notify_TookMiningDamage(ore.HitPoints, null);
+		ore.DestroyMined(miner);
+
+		var dropped = GenRadial.RadialDistinctThingsAround(cell, map, 2f, true)
+			.Where(thing => thing.def == ThingDefOf.Steel).ToList();
+		cleanup.AddRange(dropped);
+		var stashed = inventory.TotalStackCountOfDef(ThingDefOf.Steel) - carriedBefore;
+		Expect.AreEqual(expectedYield, stashed + dropped.Sum(thing => thing.stackCount), "All mined steel must survive placement");
+		Expect.AreEqual(roomForSteel == expectedYield ? expectedYield : 0, stashed, "Only a whole yield should be stashed");
+	}
 }
