@@ -5,6 +5,13 @@ on:
     branches:
       - "main"
       - "master"
+  workflow_dispatch:
+    inputs:
+      release-chore:
+        description: 'Release even if chore'
+        type: boolean
+        required: false
+        default: false
 
 jobs:
   deploy:
@@ -12,3 +19,5 @@ jobs:
     secrets: inherit
     with:
       workshopId: "3526273433"
+      release-chore: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.release-chore == 'true' }}
+
