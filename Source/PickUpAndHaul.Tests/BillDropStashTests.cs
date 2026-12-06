@@ -36,6 +36,13 @@ public class BillDropStashTests
 				false, 
 				null, 
 				false);
+		Tweaker.CurTimeSpeed.SetValue(Find.TickManager, TimeSpeed.Ultrafast);
+	}
+
+	[OneTimeTearDown]
+	public void OneTimeTearDown()
+	{
+		Tweaker.SuperFast = false;
 	}
 	
 	[SetUp]
@@ -73,7 +80,7 @@ public class BillDropStashTests
 		
 		worker = TestPawns.Worker
 			.WithWorkMaxed(WorkTypeDefOf.Smithing, WorkTypeDefOf.Crafting, WorkTypeDefOf.Research)
-			.WithStatMultiplier(10f, StatDefOf.WorkSpeedGlobal)
+			.WithStatMultiplier(20f, StatDefOf.WorkSpeedGlobal)
 			.Spawn();
 	}
 

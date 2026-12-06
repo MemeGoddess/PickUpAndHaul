@@ -14,11 +14,11 @@ public class RegressionTests
 {
 	private Zone_Stockpile stockpile;
 	private List<Thing> cleanup = new();
-    private static FieldInfo CurTimeSpeed = AccessTools.Field(typeof(TickManager), "curTimeSpeed");
+	private Building_Storage shelf;
 	[OneTimeSetUp]
 	public void OneTimeSetup()
 	{ 
-		CurTimeSpeed.SetValue(Find.TickManager, TimeSpeed.Superfast);
+		Tweaker.CurTimeSpeed.SetValue(Find.TickManager, TimeSpeed.Ultrafast);
 	}
 
 	[OneTimeTearDown]
@@ -40,6 +40,13 @@ public class RegressionTests
 		{
 			thing.Destroy();
 		}
+
+		foreach (var heldThing in shelf?.GetSlotGroup()?.HeldThings ?? []) 
+			heldThing.Destroy();
+
+		foreach (var heldThing in stockpile?.GetSlotGroup()?.HeldThings ?? []) 
+			heldThing.Destroy();
+		
 		cleanup.Clear();
 		stockpile?.Delete();
 		stockpile = null;
@@ -56,7 +63,7 @@ public class RegressionTests
 
 		var stockpileOffset = new IntVec3(10, 0, -4);
 		stockpile = Find.CurrentMap.DEV_CreateStockpileFromCells([center - stockpileOffset, center - stockpileOffset + new IntVec3(1, 0, 0)]);
-		var shelf = (Building_Storage)ThingMaker.MakeThing(ThingDefOf.Shelf, GenStuff.DefaultStuffFor(ThingDefOf.Shelf));
+		shelf = (Building_Storage)ThingMaker.MakeThing(ThingDefOf.Shelf, GenStuff.DefaultStuffFor(ThingDefOf.Shelf));
 		GenSpawn.Spawn(shelf, center - stockpileOffset - new IntVec3(4, 0, 0), map);
 		shelf.SetFaction(Faction.OfPlayer);
 		shelf.GetStoreSettings().Priority = StoragePriority.Normal;
@@ -120,6 +127,19 @@ public class RegressionTests
 			.AsBuilder().WithName("Overseer")
 			.WithMech(agrihandDef).Spawn();
 		overseer.drafter.Drafted = true;
+		var mech = Find.CurrentMap.mapPawns.AllPawnsSpawned.FirstOrDefault(x => x.kindDef == agrihandDef);
+		var hediff = new HediffDef
+		{
+			stages = [
+				new HediffStage()
+				{
+					becomeVisible = false,
+					statFactors = [new StatModifier() { stat = StatDefOf.WorkSpeedGlobal, value = 20f }]
+				}
+			],
+			generated = true,
+		};
+		mech.health.AddHediff(hediff);
 
 		var hydroDef = ThingDefOf.HydroponicsBasin;
 		var hydro = (Building_PlantGrower)GenSpawn.Spawn(hydroDef, center + new IntVec3(5, 0, 0), map);
@@ -138,7 +158,8 @@ public class RegressionTests
 		hydro.SetPlantDefToGrow(cottonPlant);
 		var cells = hydro.OccupiedRect();
 		yield return new WaitUntilTimeout(() => cells.All(x => x.GetThingList(map).Any(y => y.def == cottonPlant && (y is Plant { sown: true, LifeStage: PlantLifeStage.Growing }) )));
-		
+
+		mech.drafter.Drafted = true;
 		Log.Message("force growth now");
 		foreach (var cell in cells)
 		{
@@ -146,7 +167,8 @@ public class RegressionTests
 			plant.Growth = 0.9f;
 		}
 		hydro.SetPlantDefToGrow(psychoidPlant);
-
+		mech.drafter.Drafted = false;
+		
 		yield return new WaitUntilTimeout(() =>
 		{
 			if (shelf.GetSlotGroup().HeldThingsCount <= 0)
@@ -168,6 +190,7 @@ public class RegressionTests
 		
 		var hauler = PawnKindDefOf.Colonist
 			.AsBuilder().WithName("Hauler")
+			.WithStatMultiplier(20f, StatDefOf.WorkSpeedGlobal)
 			.WithWorkMaxed(WorkTypeDefOf.Hauling, WorkTypeDefOf.Growing).Spawn();
 
 		var hydroDef = ThingDefOf.HydroponicsBasin;
@@ -188,6 +211,7 @@ public class RegressionTests
 		var cells = hydro.OccupiedRect();
 		yield return new WaitUntilTimeout(() => cells.All(x => x.GetThingList(map).Any(y => y.def == cottonPlant && (y is Plant { sown: true, LifeStage: PlantLifeStage.Growing }) )));
 		
+		hauler.drafter.Drafted = true;
 		Log.Message("force growth now");
 		foreach (var cell in cells)
 		{
@@ -195,6 +219,7 @@ public class RegressionTests
 			plant.Growth = 0.9f;
 		}
 		hydro.SetPlantDefToGrow(psychoidPlant);
+		hauler.drafter.Drafted = false;
 
 		yield return new WaitUntilTimeout(() =>
 		{
@@ -203,7 +228,7 @@ public class RegressionTests
 				return cells.All(x => x.GetFirstThing<Plant>(map)?.def == psychoidPlant);
 			}
 
-			Test.Fail("Shelf had items before everything was harvested");
+			Test.Fail($"Shelf had items before everything was harvested, items were {string.Join(",",shelf.GetSlotGroup().HeldThings)}");
 			return true;
 		});
 	}
