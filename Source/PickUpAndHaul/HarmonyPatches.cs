@@ -219,7 +219,7 @@ static class HarmonyPatches
 	{
 		if (pawn.Downed || 
 		    pawn.InMentalState || 
-		    pawn.needs.rest.CurCategory == RestCategory.Exhausted ||
+		    pawn.needs?.rest?.CurCategory == RestCategory.Exhausted ||
 		    HealthAIUtility.ShouldSeekMedicalRestUrgent(pawn))
 			return true;
 		
