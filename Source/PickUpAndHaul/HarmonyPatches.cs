@@ -158,6 +158,11 @@ static class HarmonyPatches
 
 	public static void ApplyTranspilerForEnumerationMethods(Harmony harmony, Type type, string methodPrefix, HarmonyMethod Transpiler, PropertyInfo featureFlag)
 	{
+		if (type == null)
+		{
+			Verse.Log.Error($"[PickUpAndHaul] Failed to patch {methodPrefix} with flag {featureFlag.Name}");
+			return;
+		}
 		BulkTranspilerAppliedAtOnce = false;
 		CurrentFeatureFlag = featureFlag;
 		const BindingFlags bindingFlags = BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
