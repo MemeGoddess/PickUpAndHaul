@@ -142,14 +142,12 @@ public class JobDriver_HaulToInventory : JobDriver
 			debugName = nameof(FindMoreToHaul),
 			initAction = () =>
 			{
-				var haulables = WorkGiver_HaulToInventory.SortedHaulables(pawn);
-				IntVec3? sortedFrom = pawn.Position;
+				var search = new WorkGiver_HaulToInventory.NearbyHaulSearch(WorkGiver_HaulToInventory.GatherHaulables(pawn), 12);
 				var checkCeCapacity = ModCompatibilityCheck.CombatExtendedIsActive
 					&& pawn.HauledToInventoryComp()?.IsEmpty() == false;
 
 				Job haulMoreJob = null;
-				var haulMoreThing = WorkGiver_HaulToInventory.GetClosestAndRemove(pawn.Position, pawn.Map, haulables, PathEndMode.ClosestTouch,
-					TraverseParms.For(pawn), ref sortedFrom, 12,
+				var haulMoreThing = search.TakeClosest(pawn.Position, pawn.Map, PathEndMode.ClosestTouch, TraverseParms.For(pawn),
 					t => (!checkCeCapacity || CompatHelper.CanFitInInventory(pawn, t) > 0)
 						&& (haulMoreJob = WorkGiverDefs.HaulToInventoryWorker.JobOnThing(pawn, t)) != null);
 
@@ -218,20 +216,34 @@ public class JobDriver_HaulToInventory : JobDriver
 				return;
 			}
 
-			if (!curJob.targetQueueA.NullOrEmpty())
+			var requestedPickup = curJob.playerForced && curJob.targetC.Thing == nextThing;
+			if (!requestedPickup && !curJob.targetQueueA.NullOrEmpty())
 			{
 				JumpToToil(pruneQueue);
 				return;
 			}
 
 			// Finish the loaded batch before considering a single-item fallback.
-			if (actor.HauledToInventoryComp()?.IsEmpty() == false)
+			if (!requestedPickup && actor.HauledToInventoryComp()?.IsEmpty() == false)
 			{
 				JumpToToil(goToStorage);
 				return;
 			}
 
+			if (requestedPickup)
+			{
+				// This job is ending. Let the vanilla lookup consider the storage it reserved.
+				actor.ClearReservationsForJob(curJob);
+			}
 			var haul = HaulAIUtility.HaulToStorageJob(actor, nextThing, curJob.playerForced);
+			if (haul != null && requestedPickup)
+			{
+				haul.playerForced = true;
+				// Let the queued job reserve the requested item after this job releases its reservations.
+				actor.jobs.jobQueue.EnqueueFirst(haul, JobTag.Misc);
+				EndJobWith(JobCondition.Succeeded);
+				return;
+			}
 			if (haul?.TryMakePreToilReservations(actor, false) ?? false)
 			{
 				actor.jobs.jobQueue.EnqueueFirst(haul, JobTag.Misc);

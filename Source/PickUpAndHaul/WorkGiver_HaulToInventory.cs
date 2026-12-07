@@ -35,6 +35,13 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 	/// </summary>
 	public static List<Thing> SortedHaulables(Pawn pawn)
 	{
+		var list = GatherHaulables(pawn);
+		list.Sort(new ReverseThingPositionComparer { rootCell = pawn.Position });
+		return list;
+	}
+
+	internal static List<Thing> GatherHaulables(Pawn pawn)
+	{
 		var source = pawn.Map.listerHaulables.ThingsPotentiallyNeedingHauling();
 		var list = new List<Thing>(source.Count);
 		foreach (var thing in source)
@@ -44,7 +51,6 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 				list.Add(thing);
 			}
 		}
-		list.Sort(new ReverseThingPositionComparer { rootCell = pawn.Position });
 		return list;
 	}
 
@@ -77,7 +83,8 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 			|| pawn.GetComp<CompHauledToInventory>() is null // Misc. Robots compatibility
 															 // See https://github.com/catgirlfighter/RimWorld_CommonSense/blob/master/Source/CommonSense11/CommonSense/OpportunisticTasks.cs#L129-L140
 			|| !thing.IsNotCorpseOrAllowed() //This WorkGiver gets hijacked by AllowTool and expects us to urgently haul corpses.
-			|| MassUtility.WillBeOverEncumberedAfterPickingUp(pawn, thing, 1)) //https://github.com/Mehni/PickUpAndHaul/pull/18
+			|| MassUtility.WillBeOverEncumberedAfterPickingUp(pawn, thing, 1) //https://github.com/Mehni/PickUpAndHaul/pull/18
+			|| (forced && ModCompatibilityCheck.CombatExtendedIsActive && CompatHelper.CanFitInInventory(pawn, thing) <= 0))
 		{
 			return HaulAIUtility.HaulToStorageJob(pawn, thing, forced);
 		}
@@ -123,11 +130,16 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 		}
 
 		var job = JobMaker.MakeJob(JobDefOfs.HaulToInventory, null, storeTarget);   //Things will be in queues
+		if (forced)
+		{
+			// Target A advances through the queue. Keep the requested item for the CE check at job time.
+			job.SetTarget(TargetIndex.C, thing);
+		}
 		Log.Message($"-------------------------------------------------------------------");
 		Log.Message($"------------------------------------------------------------------");//different size so the log doesn't count it 2x
 		Log.Message($"{pawn} job found to haul: {thing} to {storeTarget}:{capacityStoreCell}, looking for more now");
 
-		var remainingMass = MassUtility.FreeSpace(pawn);
+		double remainingMass = MassUtility.FreeSpace(pawn);
 		job.targetQueueA = new List<LocalTargetInfo>(); //more things
 		job.targetQueueB = new List<LocalTargetInfo>(); //more storage; keep in mind the job doesn't use it, but reserve it so you don't over-haul
 		job.countQueue = new List<int>();//thing counts
@@ -139,9 +151,8 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 		var haulUrgentlyDesignation = DesignationDefs.HaulUrgentlyDesignation;
 		var isUrgent = ModCompatibilityCheck.AllowToolIsActive && designationManager.DesignationOn(thing)?.def == haulUrgentlyDesignation;
 
-		var haulables = SortedHaulables(pawn);
-		IntVec3? sortedFrom = pawn.Position;
-		haulables.Remove(thing);
+		var search = new NearbyHaulSearch(GatherHaulables(pawn), distanceToSearchMore);
+		search.Remove(thing);
 
 		var nextThing = thing;
 		var lastThing = thing;
@@ -174,7 +185,8 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 			var pickupLimit = nextThing.stackCount;
 			if (unitMass > 0f)
 			{
-				pickupLimit = Mathf.Min(pickupLimit, Mathf.FloorToInt(remainingMass / unitMass));
+				// Round the accumulated budget once to the precision used by RimWorld's pickup check.
+				pickupLimit = Mathf.Min(pickupLimit, Mathf.FloorToInt((float)remainingMass / unitMass));
 			}
 
 			if (pickupLimit <= 0)
@@ -186,15 +198,14 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 			if (allocatedCount > 0)
 			{
 				lastThing = nextThing;
-				remainingMass -= allocatedCount * unitMass;
+				remainingMass -= allocatedCount * (double)unitMass;
 				if (remainingMass <= 0f)
 				{
 					break;
 				}
 			}
 		}
-		while ((nextThing = GetClosestAndRemove(lastThing.Position, map, haulables, PathEndMode.ClosestTouch,
-			       traverseParms, ref sortedFrom, distanceToSearchMore, Validator)) != null);
+		while ((nextThing = search.TakeClosest(lastThing.Position, map, PathEndMode.ClosestTouch, traverseParms, Validator)) != null);
 
 		skipCells = null;
 		skipThings = null;
@@ -246,45 +257,57 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 
 	public static Thing GetClosestAndRemove(IntVec3 center, Map map, List<Thing> sortedSearchSet, PathEndMode peMode, TraverseParms traverseParams, float maxDistance = 9999f, Predicate<Thing> validator = null)
 	{
-		IntVec3? sortedFrom = null;
-		return GetClosestAndRemove(center, map, sortedSearchSet, peMode, traverseParams, ref sortedFrom, maxDistance, validator);
-	}
-
-	internal static Thing GetClosestAndRemove(IntVec3 center, Map map, List<Thing> sortedSearchSet, PathEndMode peMode, TraverseParms traverseParams, ref IntVec3? sortedFrom, float maxDistance, Predicate<Thing> validator)
-	{
-		if (sortedSearchSet == null || sortedSearchSet.Count == 0)
+		if (sortedSearchSet.NullOrEmpty())
 		{
 			return null;
 		}
 
-		var maxDistanceSquared = maxDistance * maxDistance;
-		// Removing candidates preserves the order. Only an accepted pickup can change the planner's center.
-		if (sortedFrom != center)
+		var search = new NearbyHaulSearch(sortedSearchSet, maxDistance);
+		var closest = search.TakeClosest(center, map, peMode, traverseParams, validator);
+		sortedSearchSet.RemoveAll(candidate => !search.remaining.Contains(candidate));
+		return closest;
+	}
+
+	internal sealed class NearbyHaulSearch(IEnumerable<Thing> candidates, float maxDistance)
+	{
+		internal readonly HashSet<Thing> remaining = new(candidates);
+		private readonly List<Thing> nearby = new();
+		private readonly float maxDistanceSquared = maxDistance * maxDistance;
+		private IntVec3? sortedFrom;
+
+		internal void Remove(Thing thing) => remaining.Remove(thing);
+
+		internal Thing TakeClosest(IntVec3 center, Map map, PathEndMode peMode, TraverseParms traverseParams, Predicate<Thing> validator)
 		{
-			sortedSearchSet.Sort(new ReverseThingPositionComparer { rootCell = center });
-			sortedFrom = center;
+			// Out-of-range things remain available as the route moves across the map.
+			if (sortedFrom != center)
+			{
+				nearby.Clear();
+				foreach (var candidate in remaining)
+				{
+					if ((center - candidate.Position).LengthHorizontalSquared <= maxDistanceSquared)
+					{
+						nearby.Add(candidate);
+					}
+				}
+				nearby.Sort(new ReverseThingPositionComparer { rootCell = center });
+				sortedFrom = center;
+			}
+
+			for (var i = nearby.Count - 1; i >= 0; i--)
+			{
+				var candidate = nearby[i];
+				nearby.RemoveAt(i);
+				remaining.Remove(candidate);
+				if (map.reachability.CanReach(center, candidate, peMode, traverseParams)
+					&& (validator == null || validator(candidate)))
+				{
+					return candidate;
+				}
+			}
+
+			return null;
 		}
-		for (var i = sortedSearchSet.Count - 1; i >= 0; i--)
-		{
-			var candidate = sortedSearchSet[i];
-			if ((center - candidate.Position).LengthHorizontalSquared > maxDistanceSquared)
-			{
-				break;
-			}
-			sortedSearchSet.RemoveAt(i);
-
-			if (!map.reachability.CanReach(center, candidate, peMode, traverseParams))
-			{
-				continue;
-			}
-
-			if (validator == null || validator(candidate))
-			{
-				return candidate;
-			}
-		}
-
-		return null;
 	}
 
 	public class CellAllocation
