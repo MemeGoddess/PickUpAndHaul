@@ -83,8 +83,13 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 			|| pawn.GetComp<CompHauledToInventory>() is null // Misc. Robots compatibility
 															 // See https://github.com/catgirlfighter/RimWorld_CommonSense/blob/master/Source/CommonSense11/CommonSense/OpportunisticTasks.cs#L129-L140
 			|| !thing.IsNotCorpseOrAllowed() //This WorkGiver gets hijacked by AllowTool and expects us to urgently haul corpses.
-			|| MassUtility.WillBeOverEncumberedAfterPickingUp(pawn, thing, 1) //https://github.com/Mehni/PickUpAndHaul/pull/18
 			|| (forced && ModCompatibilityCheck.CombatExtendedIsActive && CompatHelper.CanFitInInventory(pawn, thing) <= 0))
+		{
+			return HaulAIUtility.HaulToStorageJob(pawn, thing, forced);
+		}
+
+		var remainingMass = InventoryUtilities.FreeInventoryMass(pawn);
+		if (InventoryUtilities.CountThatFits(remainingMass, thing.GetStatValue(StatDefOf.Mass), 1) == 0)
 		{
 			return HaulAIUtility.HaulToStorageJob(pawn, thing, forced);
 		}
@@ -139,7 +144,6 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 		Log.Message($"------------------------------------------------------------------");//different size so the log doesn't count it 2x
 		Log.Message($"{pawn} job found to haul: {thing} to {storeTarget}:{capacityStoreCell}, looking for more now");
 
-		double remainingMass = MassUtility.FreeSpace(pawn);
 		job.targetQueueA = new List<LocalTargetInfo>(); //more things
 		job.targetQueueB = new List<LocalTargetInfo>(); //more storage; keep in mind the job doesn't use it, but reserve it so you don't over-haul
 		job.countQueue = new List<int>();//thing counts
@@ -182,12 +186,7 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 		do
 		{
 			var unitMass = nextThing.GetStatValue(StatDefOf.Mass);
-			var pickupLimit = nextThing.stackCount;
-			if (unitMass > 0f)
-			{
-				// Round the accumulated budget once to the precision used by RimWorld's pickup check.
-				pickupLimit = Mathf.Min(pickupLimit, Mathf.FloorToInt((float)remainingMass / unitMass));
-			}
+			var pickupLimit = InventoryUtilities.CountThatFits(remainingMass, unitMass, nextThing.stackCount);
 
 			if (pickupLimit <= 0)
 			{

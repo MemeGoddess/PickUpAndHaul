@@ -6,6 +6,22 @@ namespace PickUpAndHaul;
 
 public static class InventoryUtilities
 {
+	internal static double FreeInventoryMass(Pawn pawn)
+	{
+		double heldMass = MassUtility.GearMass(pawn);
+		foreach (var item in pawn.inventory.innerContainer)
+		{
+			heldMass += item.stackCount * (double)item.GetStatValue(StatDefOf.Mass);
+		}
+		return Math.Max(MassUtility.Capacity(pawn) - heldMass, 0d);
+	}
+
+	internal static int CountThatFits(double freeMass, float unitMass, int requested)
+	{
+		// Keep the mass sum precise and apply the game's float precision only at the count boundary.
+		return unitMass > 0f ? (int)Math.Min(requested, MathF.Floor((float)freeMass / unitMass)) : requested;
+	}
+
 	extension(Thing thing)
 	{
 		[MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -75,7 +91,7 @@ public static class InventoryUtilities
 				return false;
 			}
 
-			var countToPickUp = Mathf.Min(pickupCount, MassUtility.CountToPickUpUntilOverEncumbered(pawn, thing));
+			var countToPickUp = CountThatFits(FreeInventoryMass(pawn), thing.GetStatValue(StatDefOf.Mass), pickupCount);
 			if (ModCompatibilityCheck.CombatExtendedIsActive)
 			{
 				countToPickUp = Mathf.Min(countToPickUp, CompatHelper.CanFitInInventory(pawn, thing));

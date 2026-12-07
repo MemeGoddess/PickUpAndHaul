@@ -110,6 +110,12 @@ public class JobDriver_HaulToInventory : JobDriver
 				{
 					return;
 				}
+				if (ModCompatibilityCheck.CombatExtendedIsActive && IsRequestedPickup(thing)
+					&& CompatHelper.CanFitInInventory(actor, thing) <= 0)
+				{
+					StartRequestedPickupFallback(thing);
+					return;
+				}
 				// debug check
 				if (pawn.jobs.curJob.count <= 0)
 				{
@@ -216,34 +222,26 @@ public class JobDriver_HaulToInventory : JobDriver
 				return;
 			}
 
-			var requestedPickup = curJob.playerForced && curJob.targetC.Thing == nextThing;
-			if (!requestedPickup && !curJob.targetQueueA.NullOrEmpty())
+			if (IsRequestedPickup(nextThing))
+			{
+				StartRequestedPickupFallback(nextThing);
+				return;
+			}
+
+			if (!curJob.targetQueueA.NullOrEmpty())
 			{
 				JumpToToil(pruneQueue);
 				return;
 			}
 
 			// Finish the loaded batch before considering a single-item fallback.
-			if (!requestedPickup && actor.HauledToInventoryComp()?.IsEmpty() == false)
+			if (actor.HauledToInventoryComp()?.IsEmpty() == false)
 			{
 				JumpToToil(goToStorage);
 				return;
 			}
 
-			if (requestedPickup)
-			{
-				// This job is ending. Let the vanilla lookup consider the storage it reserved.
-				actor.ClearReservationsForJob(curJob);
-			}
 			var haul = HaulAIUtility.HaulToStorageJob(actor, nextThing, curJob.playerForced);
-			if (haul != null && requestedPickup)
-			{
-				haul.playerForced = true;
-				// Let the queued job reserve the requested item after this job releases its reservations.
-				actor.jobs.jobQueue.EnqueueFirst(haul, JobTag.Misc);
-				EndJobWith(JobCondition.Succeeded);
-				return;
-			}
 			if (haul?.TryMakePreToilReservations(actor, false) ?? false)
 			{
 				actor.jobs.jobQueue.EnqueueFirst(haul, JobTag.Misc);
@@ -255,5 +253,23 @@ public class JobDriver_HaulToInventory : JobDriver
 		};
 
 		return toil;
+	}
+
+	private bool IsRequestedPickup(Thing thing) => job.playerForced && job.targetC.Thing == thing;
+
+	private void StartRequestedPickupFallback(Thing thing)
+	{
+		// Let the vanilla lookup and queued job use the destinations reserved by this job.
+		pawn.ClearReservationsForJob(job);
+		var haul = HaulAIUtility.HaulToStorageJob(pawn, thing, true);
+		if (haul == null)
+		{
+			EndJobWith(JobCondition.Incompletable);
+			return;
+		}
+
+		haul.playerForced = true;
+		pawn.jobs.jobQueue.EnqueueFirst(haul, JobTag.Misc);
+		EndJobWith(JobCondition.Succeeded);
 	}
 }
