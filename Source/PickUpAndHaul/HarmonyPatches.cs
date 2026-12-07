@@ -21,7 +21,7 @@ static class HarmonyPatches
 		(typeof(Pawn_JobTracker), nameof(Pawn_JobTracker.StartJob), p_StashInsteadOfDropOnNewJob), // direct call
 		// *end* of job, do not drop carried things
 		ModCompatibilityCheck.CommonSenseIsActive 
-			? (AccessTools.TypeByName("CommonSense.PCT"), "SneakyMoveToInventory", p_StashInsteadOfDropOnNewJob) 
+			? ((AccessTools.TypeByName("CommonSense.PCT") ?? AccessTools.TypeByName("CommonSense.Patches.PCT")), "SneakyMoveToInventory", p_StashInsteadOfDropOnNewJob) 
 			: (typeof(Pawn_JobTracker), nameof(Pawn_JobTracker.CleanupCurrentJob), p_StashInsteadOfDropOnNewJob), // direct call
 		// don't drop carried stuff on instructed to fill a biosculpter pod
 		(typeof(JobDriver_CarryToBiosculpterPod), nameof(JobDriver_CarryToBiosculpterPod.DropCarryToGrabIngredients), p_StashInsteadOfDropOnNewJob), // delegate
