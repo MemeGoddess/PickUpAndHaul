@@ -208,9 +208,7 @@ public class JobDriver_HaulToInventory : JobDriver
 			var curJob = actor.jobs.curJob;
 			var nextThing = curJob.targetA.Thing;
 
-			var ceOverweight = CompatHelper.CeOverweight(pawn);
-
-			if (!(MassUtility.EncumbrancePercent(actor) <= 0.9f && !ceOverweight))
+			if (MassUtility.EncumbrancePercent(actor) > 0.9f || CompatHelper.CanFitInInventory(actor, nextThing) <= 0)
 			{
 				var haul = HaulAIUtility.HaulToStorageJob(actor, nextThing, curJob.playerForced);
 				if (haul?.TryMakePreToilReservations(actor, false) ?? false)

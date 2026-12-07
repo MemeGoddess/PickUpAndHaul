@@ -78,7 +78,7 @@ public static class InventoryUtilities
 			var countToPickUp = Mathf.Min(pickupCount, MassUtility.CountToPickUpUntilOverEncumbered(pawn, thing));
 			if (ModCompatibilityCheck.CombatExtendedIsActive)
 			{
-				countToPickUp = CompatHelper.CanFitInInventory(pawn, thing);
+				countToPickUp = Mathf.Min(countToPickUp, CompatHelper.CanFitInInventory(pawn, thing));
 			}
 			// non-player pawns might have reduced the stack-count
 			countToPickUp = Mathf.Min(countToPickUp, thing.stackCount);

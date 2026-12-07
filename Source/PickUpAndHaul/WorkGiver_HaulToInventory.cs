@@ -31,7 +31,7 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 	}
 
 	/// <summary>
-	/// GetClosestAndRemove depends on this being sorted from furthest to closest
+	/// Returns haulable things sorted from furthest to closest to the pawn.
 	/// </summary>
 	public static List<Thing> SortedHaulables(Pawn pawn)
 	{
@@ -44,12 +44,10 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 				list.Add(thing);
 			}
 		}
-		ReverseComparer.rootCell = pawn.Position;
-		list.Sort(ReverseComparer);
+		list.Sort(new ReverseThingPositionComparer { rootCell = pawn.Position });
 		return list;
 	}
 
-	private static ReverseThingPositionComparer ReverseComparer { get; } = new();
 	public class ReverseThingPositionComparer : IComparer<Thing>
 	{
 		public IntVec3 rootCell;
@@ -129,19 +127,11 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 		Log.Message($"------------------------------------------------------------------");//different size so the log doesn't count it 2x
 		Log.Message($"{pawn} job found to haul: {thing} to {storeTarget}:{capacityStoreCell}, looking for more now");
 
-		//Find what fits in inventory, set nextThingLeftOverCount to be
-		var nextThingLeftOverCount = 0;
-		var encumberance = MassUtility.EncumbrancePercent(pawn);
+		var carryCapacity = MassUtility.Capacity(pawn);
+		var remainingMass = carryCapacity * (1f - MassUtility.EncumbrancePercent(pawn));
 		job.targetQueueA = new List<LocalTargetInfo>(); //more things
 		job.targetQueueB = new List<LocalTargetInfo>(); //more storage; keep in mind the job doesn't use it, but reserve it so you don't over-haul
 		job.countQueue = new List<int>();//thing counts
-
-		var ceOverweight = false;
-
-		if (ModCompatibilityCheck.CombatExtendedIsActive)
-		{
-			ceOverweight = CompatHelper.CeOverweight(pawn);
-		}
 
 		var distanceToHaul = (storeTarget.Position - thing.Position).LengthHorizontal * SEARCH_FOR_OTHERS_RANGE_FRACTION;
 		var distanceToSearchMore = Math.Max(12f, distanceToHaul);
@@ -150,9 +140,7 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 		var haulUrgentlyDesignation = DesignationDefs.HaulUrgentlyDesignation;
 		var isUrgent = ModCompatibilityCheck.AllowToolIsActive && designationManager.DesignationOn(thing)?.def == haulUrgentlyDesignation;
 
-		// list should be considered cachable, so copy it into a local list preserving sorting but filter out the item
-		var haulablesRelativeToPawn = SortedHaulables(pawn);
-		var haulables = new List<Thing>(haulablesRelativeToPawn);
+		var haulables = SortedHaulables(pawn);
 		haulables.Remove(thing);
 
 		var nextThing = thing;
@@ -182,22 +170,23 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 
 		do
 		{
-			if (AllocateThingAtCell(storeCellCapacity, pawn, nextThing, job))
+			var unitMass = nextThing.GetStatValue(StatDefOf.Mass);
+			var pickupLimit = nextThing.stackCount;
+			if (unitMass > 0f)
+			{
+				pickupLimit = Mathf.Min(pickupLimit, Mathf.FloorToInt(remainingMass / unitMass));
+			}
+
+			if (pickupLimit <= 0)
+			{
+				continue;
+			}
+
+			var allocatedCount = AllocateThingAtCell(storeCellCapacity, pawn, nextThing, job, pickupLimit);
+			if (allocatedCount > 0)
 			{
 				lastThing = nextThing;
-				encumberance += AddedEncumberance(pawn, nextThing);
-
-				if (encumberance > 1 || ceOverweight)
-				{
-					//can't CountToPickUpUntilOverEncumbered here, pawn doesn't actually hold these things yet
-					nextThingLeftOverCount = CountPastCapacity(pawn, nextThing, encumberance);
-					Log.Message($"{pawn} Inventory allocated, will carry {nextThing}:{nextThingLeftOverCount}");
-					job.countQueue.Pop();
-					job.countQueue.Add(nextThingLeftOverCount);
-
-					// We are now out of inventory space - and should bail right away.
-					break;
-				}
+				remainingMass -= allocatedCount * unitMass;
 			}
 		}
 		while ((nextThing = GetClosestAndRemove(lastThing.Position, map, haulables, PathEndMode.ClosestTouch,
@@ -205,7 +194,7 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 
 		skipCells = null;
 		skipThings = null;
-		return job;
+		return job.targetQueueA.Count > 0 ? job : HaulAIUtility.HaulToStorageJob(pawn, thing, forced);
 	}
 
 	private static bool HaulToHopperJob(Thing thing, IntVec3 targetCell, Map map)
@@ -259,15 +248,16 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 		}
 
 		var maxDistanceSquared = maxDistance * maxDistance;
-		// list is sorted from furthest to closest, this allows pruning from the end of the list efficiently
+		// Each accepted pickup can move the search center away from the pawn.
+		sortedSearchSet.Sort(new ReverseThingPositionComparer { rootCell = center });
 		for (var i = sortedSearchSet.Count - 1; i >= 0; i--)
 		{
 			var candidate = sortedSearchSet[i];
-			sortedSearchSet.RemoveAt(i);
 			if ((center - candidate.Position).LengthHorizontalSquared > maxDistanceSquared)
 			{
 				break;
 			}
+			sortedSearchSet.RemoveAt(i);
 
 			if (!map.reachability.CanReach(center, candidate, peMode, traverseParams))
 			{
@@ -311,7 +301,7 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 		|| allocation.Value.allocated.CanStackWith(nextThing)
 		|| HoldMultipleThings_Support.StackableAt(nextThing, allocation.Key.cell, nextThing.Map);
 
-	public static bool AllocateThingAtCell(Dictionary<StoreTarget, CellAllocation> storeCellCapacity, Pawn pawn, Thing nextThing, Job job)
+	public static int AllocateThingAtCell(Dictionary<StoreTarget, CellAllocation> storeCellCapacity, Pawn pawn, Thing nextThing, Job job, int count)
 	{
 		var map = pawn.Map;
 		var allocation = storeCellCapacity.FirstOrDefault(kvp =>
@@ -351,12 +341,10 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 			{
 				Log.Message($"{pawn} can not find a destination for {nextThing}");
 
-				return false;
+				return 0;
 			}
 		}
 
-		job.targetQueueA.Add(nextThing);
-		var count = nextThing.stackCount;
 		storeCellCapacity[storeCell].capacity -= count;
 		Log.Message($"{pawn} allocating {nextThing}:{count}, now {storeCell}:{storeCellCapacity[storeCell].capacity}");
 
@@ -400,14 +388,17 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 			else
 			{
 				count -= capacityOver;
-				job.countQueue.Add(count);
-				Log.Message($"{pawn} Nowhere else to store, allocated {nextThing}:{count}");
-				return false;
+				break;
 			}
 		}
-		job.countQueue.Add(count);
-		Log.Message($"{pawn} {nextThing}:{count} allocated");
-		return true;
+
+		if (count > 0)
+		{
+			job.targetQueueA.Add(nextThing);
+			job.countQueue.Add(count);
+			Log.Message($"{pawn} {nextThing}:{count} allocated");
+		}
+		return count;
 	}
 
 	//public static HashSet<StoreTarget> skipTargets;
@@ -496,12 +487,6 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 		foundCell = IntVec3.Invalid;
 		return false;
 	}
-
-	public static float AddedEncumberance(Pawn pawn, Thing thing)
-		=> thing.stackCount * thing.GetStatValue(StatDefOf.Mass) / MassUtility.Capacity(pawn);
-
-	public static int CountPastCapacity(Pawn pawn, Thing thing, float encumberance)
-		=> (int)Math.Ceiling((encumberance - 1) * MassUtility.Capacity(pawn) / thing.GetStatValue(StatDefOf.Mass));
 
 	public static bool TryFindBestBetterNonSlotGroupStorageFor(Thing t, Pawn carrier, Map map, StoragePriority currentPriority, Faction faction, out IHaulDestination haulDestination, bool acceptSamePriority = false)
 	{
