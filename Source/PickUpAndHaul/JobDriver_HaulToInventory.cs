@@ -18,12 +18,14 @@ public class JobDriver_HaulToInventory : JobDriver
 		var wait = Toils_General.Wait(2);
 		var skipLoading = finishedLoadingToil();
 		var pruneQueue = PruneQueue(TargetIndex.A);
+		var goToStorage = TargetB.HasThing ? Toils_Goto.GotoThing(TargetIndex.B, PathEndMode.ClosestTouch)
+			: Toils_Goto.GotoCell(TargetIndex.B, PathEndMode.ClosestTouch);
 
 		yield return pruneQueue;
 		yield return Toils_Jump.JumpIf(skipLoading, () => job.targetQueueA.NullOrEmpty());
 		yield return Toils_JobTransforms.ExtractNextTargetFromQueue(TargetIndex.A); //also does count
 
-		yield return CheckForOverencumberedForCombatExtended();
+		yield return CheckForOverencumberedForCombatExtended(pruneQueue, goToStorage);
 		yield return GotoThing();
 		yield return TakeThing();
 		yield return Toils_Jump.JumpIf(pruneQueue, () => !job.targetQueueA.NullOrEmpty());
@@ -37,8 +39,7 @@ public class JobDriver_HaulToInventory : JobDriver
 		//maintain cell reservations on the trip back
 		//TODO: do that when we carry things
 		//I guess that means TODO: implement carrying the rest of the items in this job instead of falling back on HaulToStorageJob
-		yield return TargetB.HasThing ? Toils_Goto.GotoThing(TargetIndex.B, PathEndMode.ClosestTouch)
-			: Toils_Goto.GotoCell(TargetIndex.B, PathEndMode.ClosestTouch);
+		yield return goToStorage;
 
 		yield return NextJob();
 		yield return wait;
@@ -142,10 +143,15 @@ public class JobDriver_HaulToInventory : JobDriver
 			initAction = () =>
 			{
 				var haulables = WorkGiver_HaulToInventory.SortedHaulables(pawn);
+				IntVec3? sortedFrom = pawn.Position;
+				var checkCeCapacity = ModCompatibilityCheck.CombatExtendedIsActive
+					&& pawn.HauledToInventoryComp()?.IsEmpty() == false;
 
 				Job haulMoreJob = null;
 				var haulMoreThing = WorkGiver_HaulToInventory.GetClosestAndRemove(pawn.Position, pawn.Map, haulables, PathEndMode.ClosestTouch,
-					TraverseParms.For(pawn), 12, t => (haulMoreJob = WorkGiverDefs.HaulToInventoryWorker.JobOnThing(pawn, t)) != null);
+					TraverseParms.For(pawn), ref sortedFrom, 12,
+					t => (!checkCeCapacity || CompatHelper.CanFitInInventory(pawn, t) > 0)
+						&& (haulMoreJob = WorkGiverDefs.HaulToInventoryWorker.JobOnThing(pawn, t)) != null);
 
 				//WorkGiver_HaulToInventory found more work nearby
 				if (haulMoreThing != null)
@@ -190,10 +196,9 @@ public class JobDriver_HaulToInventory : JobDriver
 	}
 
 	/// <summary>
-	/// the workgiver checks for encumbered, this is purely extra for CE
+	/// Skip pickups that exceed CE's current capacity without dropping the rest of the batch.
 	/// </summary>
-	/// <returns></returns>
-	public Toil CheckForOverencumberedForCombatExtended()
+	private Toil CheckForOverencumberedForCombatExtended(Toil pruneQueue, Toil goToStorage)
 	{
 		var toil = ToilMaker.MakeToil();
 
@@ -208,16 +213,33 @@ public class JobDriver_HaulToInventory : JobDriver
 			var curJob = actor.jobs.curJob;
 			var nextThing = curJob.targetA.Thing;
 
-			if (MassUtility.EncumbrancePercent(actor) > 0.9f || CompatHelper.CanFitInInventory(actor, nextThing) <= 0)
+			if (CompatHelper.CanFitInInventory(actor, nextThing) > 0)
 			{
-				var haul = HaulAIUtility.HaulToStorageJob(actor, nextThing, curJob.playerForced);
-				if (haul?.TryMakePreToilReservations(actor, false) ?? false)
-				{
-					//note that HaulToStorageJob etc doesn't do opportunistic duplicate hauling for items in valid storage. REEEE
-					actor.jobs.jobQueue.EnqueueFirst(haul, JobTag.Misc);
-					EndJobWith(JobCondition.Succeeded);
-				}
+				return;
 			}
+
+			if (!curJob.targetQueueA.NullOrEmpty())
+			{
+				JumpToToil(pruneQueue);
+				return;
+			}
+
+			// Finish the loaded batch before considering a single-item fallback.
+			if (actor.HauledToInventoryComp()?.IsEmpty() == false)
+			{
+				JumpToToil(goToStorage);
+				return;
+			}
+
+			var haul = HaulAIUtility.HaulToStorageJob(actor, nextThing, curJob.playerForced);
+			if (haul?.TryMakePreToilReservations(actor, false) ?? false)
+			{
+				actor.jobs.jobQueue.EnqueueFirst(haul, JobTag.Misc);
+				EndJobWith(JobCondition.Succeeded);
+				return;
+			}
+
+			EndJobWith(JobCondition.Incompletable);
 		};
 
 		return toil;

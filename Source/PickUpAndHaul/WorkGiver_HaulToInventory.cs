@@ -127,8 +127,7 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 		Log.Message($"------------------------------------------------------------------");//different size so the log doesn't count it 2x
 		Log.Message($"{pawn} job found to haul: {thing} to {storeTarget}:{capacityStoreCell}, looking for more now");
 
-		var carryCapacity = MassUtility.Capacity(pawn);
-		var remainingMass = carryCapacity * (1f - MassUtility.EncumbrancePercent(pawn));
+		var remainingMass = MassUtility.FreeSpace(pawn);
 		job.targetQueueA = new List<LocalTargetInfo>(); //more things
 		job.targetQueueB = new List<LocalTargetInfo>(); //more storage; keep in mind the job doesn't use it, but reserve it so you don't over-haul
 		job.countQueue = new List<int>();//thing counts
@@ -141,6 +140,7 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 		var isUrgent = ModCompatibilityCheck.AllowToolIsActive && designationManager.DesignationOn(thing)?.def == haulUrgentlyDesignation;
 
 		var haulables = SortedHaulables(pawn);
+		IntVec3? sortedFrom = pawn.Position;
 		haulables.Remove(thing);
 
 		var nextThing = thing;
@@ -187,10 +187,14 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 			{
 				lastThing = nextThing;
 				remainingMass -= allocatedCount * unitMass;
+				if (remainingMass <= 0f)
+				{
+					break;
+				}
 			}
 		}
 		while ((nextThing = GetClosestAndRemove(lastThing.Position, map, haulables, PathEndMode.ClosestTouch,
-			       traverseParms, distanceToSearchMore, Validator)) != null);
+			       traverseParms, ref sortedFrom, distanceToSearchMore, Validator)) != null);
 
 		skipCells = null;
 		skipThings = null;
@@ -242,14 +246,24 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 
 	public static Thing GetClosestAndRemove(IntVec3 center, Map map, List<Thing> sortedSearchSet, PathEndMode peMode, TraverseParms traverseParams, float maxDistance = 9999f, Predicate<Thing> validator = null)
 	{
+		IntVec3? sortedFrom = null;
+		return GetClosestAndRemove(center, map, sortedSearchSet, peMode, traverseParams, ref sortedFrom, maxDistance, validator);
+	}
+
+	internal static Thing GetClosestAndRemove(IntVec3 center, Map map, List<Thing> sortedSearchSet, PathEndMode peMode, TraverseParms traverseParams, ref IntVec3? sortedFrom, float maxDistance, Predicate<Thing> validator)
+	{
 		if (sortedSearchSet == null || sortedSearchSet.Count == 0)
 		{
 			return null;
 		}
 
 		var maxDistanceSquared = maxDistance * maxDistance;
-		// Each accepted pickup can move the search center away from the pawn.
-		sortedSearchSet.Sort(new ReverseThingPositionComparer { rootCell = center });
+		// Removing candidates preserves the order. Only an accepted pickup can change the planner's center.
+		if (sortedFrom != center)
+		{
+			sortedSearchSet.Sort(new ReverseThingPositionComparer { rootCell = center });
+			sortedFrom = center;
+		}
 		for (var i = sortedSearchSet.Count - 1; i >= 0; i--)
 		{
 			var candidate = sortedSearchSet[i];
