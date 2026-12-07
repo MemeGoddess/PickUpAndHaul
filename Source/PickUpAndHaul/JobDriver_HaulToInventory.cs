@@ -18,12 +18,14 @@ public class JobDriver_HaulToInventory : JobDriver
 		var wait = Toils_General.Wait(2);
 		var skipLoading = finishedLoadingToil();
 		var pruneQueue = PruneQueue(TargetIndex.A);
+		var goToStorage = TargetB.HasThing ? Toils_Goto.GotoThing(TargetIndex.B, PathEndMode.ClosestTouch)
+			: Toils_Goto.GotoCell(TargetIndex.B, PathEndMode.ClosestTouch);
 
 		yield return pruneQueue;
 		yield return Toils_Jump.JumpIf(skipLoading, () => job.targetQueueA.NullOrEmpty());
 		yield return Toils_JobTransforms.ExtractNextTargetFromQueue(TargetIndex.A); //also does count
 
-		yield return CheckForOverencumberedForCombatExtended();
+		yield return CheckForOverencumberedForCombatExtended(pruneQueue, goToStorage);
 		yield return GotoThing();
 		yield return TakeThing();
 		yield return Toils_Jump.JumpIf(pruneQueue, () => !job.targetQueueA.NullOrEmpty());
@@ -37,8 +39,7 @@ public class JobDriver_HaulToInventory : JobDriver
 		//maintain cell reservations on the trip back
 		//TODO: do that when we carry things
 		//I guess that means TODO: implement carrying the rest of the items in this job instead of falling back on HaulToStorageJob
-		yield return TargetB.HasThing ? Toils_Goto.GotoThing(TargetIndex.B, PathEndMode.ClosestTouch)
-			: Toils_Goto.GotoCell(TargetIndex.B, PathEndMode.ClosestTouch);
+		yield return goToStorage;
 
 		yield return NextJob();
 		yield return wait;
@@ -109,6 +110,12 @@ public class JobDriver_HaulToInventory : JobDriver
 				{
 					return;
 				}
+				if (ModCompatibilityCheck.CombatExtendedIsActive && IsRequestedPickup(thing)
+					&& CompatHelper.CanFitInInventory(actor, thing) < RequestedPickupCount(thing))
+				{
+					StartRequestedPickupFallback(thing);
+					return;
+				}
 				// debug check
 				if (pawn.jobs.curJob.count <= 0)
 				{
@@ -141,11 +148,14 @@ public class JobDriver_HaulToInventory : JobDriver
 			debugName = nameof(FindMoreToHaul),
 			initAction = () =>
 			{
-				var haulables = WorkGiver_HaulToInventory.SortedHaulables(pawn);
+				var search = new WorkGiver_HaulToInventory.NearbyHaulSearch(WorkGiver_HaulToInventory.GatherHaulables(pawn), 12);
+				var checkCeCapacity = ModCompatibilityCheck.CombatExtendedIsActive
+					&& pawn.HauledToInventoryComp()?.IsEmpty() == false;
 
 				Job haulMoreJob = null;
-				var haulMoreThing = WorkGiver_HaulToInventory.GetClosestAndRemove(pawn.Position, pawn.Map, haulables, PathEndMode.ClosestTouch,
-					TraverseParms.For(pawn), 12, t => (haulMoreJob = WorkGiverDefs.HaulToInventoryWorker.JobOnThing(pawn, t)) != null);
+				var haulMoreThing = search.TakeClosest(pawn.Position, pawn.Map, PathEndMode.ClosestTouch, TraverseParms.For(pawn),
+					t => (!checkCeCapacity || CompatHelper.CanFitInInventory(pawn, t) > 0)
+						&& (haulMoreJob = WorkGiverDefs.HaulToInventoryWorker.JobOnThing(pawn, t)) != null);
 
 				//WorkGiver_HaulToInventory found more work nearby
 				if (haulMoreThing != null)
@@ -190,10 +200,9 @@ public class JobDriver_HaulToInventory : JobDriver
 	}
 
 	/// <summary>
-	/// the workgiver checks for encumbered, this is purely extra for CE
+	/// Skip pickups that exceed CE's current capacity without dropping the rest of the batch.
 	/// </summary>
-	/// <returns></returns>
-	public Toil CheckForOverencumberedForCombatExtended()
+	private Toil CheckForOverencumberedForCombatExtended(Toil pruneQueue, Toil goToStorage)
 	{
 		var toil = ToilMaker.MakeToil();
 
@@ -207,21 +216,64 @@ public class JobDriver_HaulToInventory : JobDriver
 			var actor = toil.actor;
 			var curJob = actor.jobs.curJob;
 			var nextThing = curJob.targetA.Thing;
+			var ceCount = CompatHelper.CanFitInInventory(actor, nextThing);
 
-			var ceOverweight = CompatHelper.CeOverweight(pawn);
-
-			if (!(MassUtility.EncumbrancePercent(actor) <= 0.9f && !ceOverweight))
+			if (IsRequestedPickup(nextThing) && ceCount < RequestedPickupCount(nextThing))
 			{
-				var haul = HaulAIUtility.HaulToStorageJob(actor, nextThing, curJob.playerForced);
-				if (haul?.TryMakePreToilReservations(actor, false) ?? false)
-				{
-					//note that HaulToStorageJob etc doesn't do opportunistic duplicate hauling for items in valid storage. REEEE
-					actor.jobs.jobQueue.EnqueueFirst(haul, JobTag.Misc);
-					EndJobWith(JobCondition.Succeeded);
-				}
+				StartRequestedPickupFallback(nextThing);
+				return;
 			}
+
+			if (ceCount > 0)
+			{
+				return;
+			}
+
+			if (!curJob.targetQueueA.NullOrEmpty())
+			{
+				JumpToToil(pruneQueue);
+				return;
+			}
+
+			// Finish the loaded batch before considering a single-item fallback.
+			if (actor.HauledToInventoryComp()?.IsEmpty() == false)
+			{
+				JumpToToil(goToStorage);
+				return;
+			}
+
+			var haul = HaulAIUtility.HaulToStorageJob(actor, nextThing, curJob.playerForced);
+			if (haul?.TryMakePreToilReservations(actor, false) ?? false)
+			{
+				actor.jobs.jobQueue.EnqueueFirst(haul, JobTag.Misc);
+				EndJobWith(JobCondition.Succeeded);
+				return;
+			}
+
+			EndJobWith(JobCondition.Incompletable);
 		};
 
 		return toil;
+	}
+
+	private bool IsRequestedPickup(Thing thing) => job.playerForced && job.targetC.Thing == thing;
+
+	private int RequestedPickupCount(Thing thing) => Math.Min(Math.Max(job.count, 1), thing.stackCount);
+
+	private void StartRequestedPickupFallback(Thing thing)
+	{
+		// Let the vanilla lookup and queued job use the destinations reserved by this job.
+		pawn.ClearReservationsForJob(job);
+		var haul = HaulAIUtility.HaulToStorageJob(pawn, thing, true);
+		if (haul == null)
+		{
+			EndJobWith(JobCondition.Incompletable);
+			return;
+		}
+
+		haul.playerForced = true;
+		haul.count = Math.Min(haul.count, RequestedPickupCount(thing));
+		pawn.jobs.jobQueue.EnqueueFirst(haul, JobTag.Misc);
+		EndJobWith(JobCondition.Succeeded);
 	}
 }

@@ -6,25 +6,27 @@ namespace PickUpAndHaul;
 [SuppressMessage("ReSharper", "InvertIf")]
 internal class CompatHelper
 {
-	public static bool CeOverweight(Pawn pawn)
-	{
-		return false;
-		//var ceCompInventory = pawn.GetComp<CombatExtended.CompInventory>();
-		//return (ceCompInventory.currentWeight / ceCompInventory.capacityWeight) >= Settings.MaximumOccupiedCapacityToConsiderHauling;
-	}
-
 	public static int CanFitInInventory(Pawn pawn, Thing thing)
 	{
-		return thing.stackCount;
-		//pawn.GetComp<CombatExtended.CompInventory>().CanFitInInventory(thing, out var countToPickUp);
-		//return countToPickUp;
+		var inventory = CombatExtendedInventory.GetComp(pawn);
+		if (inventory == null || CombatExtendedInventory.CanFit == null)
+		{
+			return thing.stackCount; // The caller still applies the planned count and vanilla mass limit.
+		}
+
+		object[] args = [thing, 0, false, false];
+		return (bool)CombatExtendedInventory.CanFit.Invoke(inventory, args) ? (int)args[1] : 0;
 	}
 
 	public static void UpdateInventory(Pawn pawn)
 	{
 		if (ModCompatibilityCheck.CombatExtendedIsActive)
 		{
-			//pawn.GetComp<CombatExtended.CompInventory>().UpdateInventory();
+			var inventory = CombatExtendedInventory.GetComp(pawn);
+			if (inventory != null)
+			{
+				CombatExtendedInventory.Refresh?.Invoke(inventory, null);
+			}
 		}
 
 		if (ModCompatibilityCheck.NiceInventoryIsActive)
@@ -38,4 +40,16 @@ internal class CompatHelper
 	}
 
 	public static Traverse RecacheInventoryForNiceInventoryTab;
+
+	// Resolve the optional CE API only when CE is active.
+	private static class CombatExtendedInventory
+	{
+		private static readonly Type CompType = AccessTools.TypeByName("CombatExtended.CompInventory");
+		internal static readonly System.Reflection.MethodInfo CanFit = CompType == null ? null : AccessTools.Method(
+			CompType, "CanFitInInventory", [typeof(Thing), typeof(int).MakeByRefType(), typeof(bool), typeof(bool)]);
+		internal static readonly System.Reflection.MethodInfo Refresh = CompType == null ? null : AccessTools.Method(CompType, "UpdateInventory");
+
+		internal static ThingComp GetComp(Pawn pawn)
+			=> CompType == null ? null : pawn.AllComps.Find(CompType.IsInstanceOfType);
+	}
 }

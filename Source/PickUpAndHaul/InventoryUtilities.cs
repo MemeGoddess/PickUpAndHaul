@@ -6,6 +6,22 @@ namespace PickUpAndHaul;
 
 public static class InventoryUtilities
 {
+	internal static double FreeInventoryMass(Pawn pawn)
+	{
+		double heldMass = MassUtility.GearMass(pawn);
+		foreach (var item in pawn.inventory.innerContainer)
+		{
+			heldMass += item.stackCount * (double)item.GetStatValue(StatDefOf.Mass);
+		}
+		return Math.Max(MassUtility.Capacity(pawn) - heldMass, 0d);
+	}
+
+	internal static int CountThatFits(double freeMass, float unitMass, int requested)
+	{
+		// Keep the mass sum precise and apply the game's float precision only at the count boundary.
+		return unitMass > 0f ? (int)Math.Min(requested, MathF.Floor((float)freeMass / unitMass)) : requested;
+	}
+
 	extension(Thing thing)
 	{
 		[MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -42,10 +58,13 @@ public static class InventoryUtilities
 		[MethodImpl(MethodImplOptions.AggressiveInlining)]
 		public bool TryAddItemToInventoryForStashing(Thing thing)
 		{
-			return pawn.TryAddItemToInventory(thing, thing.stackCount, out _);
+			return pawn.TryAddItemToInventory(thing, thing.stackCount, out _, true, useHaulMass: false);
 		}
 
 		public bool TryAddItemToInventory(Thing thing, int pickupCount, out int remainingToPickup, bool tooHeavyMsg = true)
+			=> pawn.TryAddItemToInventory(thing, pickupCount, out remainingToPickup, tooHeavyMsg, useHaulMass: true);
+
+		private bool TryAddItemToInventory(Thing thing, int pickupCount, out int remainingToPickup, bool tooHeavyMsg, bool useHaulMass)
 		{
 			remainingToPickup = 0;
 			var inventory = pawn.inventory.innerContainer;
@@ -75,10 +94,13 @@ public static class InventoryUtilities
 				return false;
 			}
 
-			var countToPickUp = Mathf.Min(pickupCount, MassUtility.CountToPickUpUntilOverEncumbered(pawn, thing));
+			// Auto-stashing preserves vanilla's pickup rules. Planned hauls use the planner's mass calculation.
+			var countToPickUp = useHaulMass
+				? CountThatFits(FreeInventoryMass(pawn), thing.GetStatValue(StatDefOf.Mass), pickupCount)
+				: Mathf.Min(pickupCount, MassUtility.CountToPickUpUntilOverEncumbered(pawn, thing));
 			if (ModCompatibilityCheck.CombatExtendedIsActive)
 			{
-				countToPickUp = CompatHelper.CanFitInInventory(pawn, thing);
+				countToPickUp = Mathf.Min(countToPickUp, CompatHelper.CanFitInInventory(pawn, thing));
 			}
 			// non-player pawns might have reduced the stack-count
 			countToPickUp = Mathf.Min(countToPickUp, thing.stackCount);
