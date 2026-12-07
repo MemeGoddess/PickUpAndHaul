@@ -58,10 +58,13 @@ public static class InventoryUtilities
 		[MethodImpl(MethodImplOptions.AggressiveInlining)]
 		public bool TryAddItemToInventoryForStashing(Thing thing)
 		{
-			return pawn.TryAddItemToInventory(thing, thing.stackCount, out _);
+			return pawn.TryAddItemToInventory(thing, thing.stackCount, out _, true, useHaulMass: false);
 		}
 
 		public bool TryAddItemToInventory(Thing thing, int pickupCount, out int remainingToPickup, bool tooHeavyMsg = true)
+			=> pawn.TryAddItemToInventory(thing, pickupCount, out remainingToPickup, tooHeavyMsg, useHaulMass: true);
+
+		private bool TryAddItemToInventory(Thing thing, int pickupCount, out int remainingToPickup, bool tooHeavyMsg, bool useHaulMass)
 		{
 			remainingToPickup = 0;
 			var inventory = pawn.inventory.innerContainer;
@@ -91,7 +94,10 @@ public static class InventoryUtilities
 				return false;
 			}
 
-			var countToPickUp = CountThatFits(FreeInventoryMass(pawn), thing.GetStatValue(StatDefOf.Mass), pickupCount);
+			// Auto-stashing preserves vanilla's pickup rules. Planned hauls use the planner's mass calculation.
+			var countToPickUp = useHaulMass
+				? CountThatFits(FreeInventoryMass(pawn), thing.GetStatValue(StatDefOf.Mass), pickupCount)
+				: Mathf.Min(pickupCount, MassUtility.CountToPickUpUntilOverEncumbered(pawn, thing));
 			if (ModCompatibilityCheck.CombatExtendedIsActive)
 			{
 				countToPickUp = Mathf.Min(countToPickUp, CompatHelper.CanFitInInventory(pawn, thing));

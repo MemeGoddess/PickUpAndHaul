@@ -111,7 +111,7 @@ public class JobDriver_HaulToInventory : JobDriver
 					return;
 				}
 				if (ModCompatibilityCheck.CombatExtendedIsActive && IsRequestedPickup(thing)
-					&& CompatHelper.CanFitInInventory(actor, thing) <= 0)
+					&& CompatHelper.CanFitInInventory(actor, thing) < RequestedPickupCount(thing))
 				{
 					StartRequestedPickupFallback(thing);
 					return;
@@ -216,15 +216,16 @@ public class JobDriver_HaulToInventory : JobDriver
 			var actor = toil.actor;
 			var curJob = actor.jobs.curJob;
 			var nextThing = curJob.targetA.Thing;
+			var ceCount = CompatHelper.CanFitInInventory(actor, nextThing);
 
-			if (CompatHelper.CanFitInInventory(actor, nextThing) > 0)
+			if (IsRequestedPickup(nextThing) && ceCount < RequestedPickupCount(nextThing))
 			{
+				StartRequestedPickupFallback(nextThing);
 				return;
 			}
 
-			if (IsRequestedPickup(nextThing))
+			if (ceCount > 0)
 			{
-				StartRequestedPickupFallback(nextThing);
 				return;
 			}
 
@@ -257,6 +258,8 @@ public class JobDriver_HaulToInventory : JobDriver
 
 	private bool IsRequestedPickup(Thing thing) => job.playerForced && job.targetC.Thing == thing;
 
+	private int RequestedPickupCount(Thing thing) => Math.Min(Math.Max(job.count, 1), thing.stackCount);
+
 	private void StartRequestedPickupFallback(Thing thing)
 	{
 		// Let the vanilla lookup and queued job use the destinations reserved by this job.
@@ -269,6 +272,7 @@ public class JobDriver_HaulToInventory : JobDriver
 		}
 
 		haul.playerForced = true;
+		haul.count = Math.Min(haul.count, RequestedPickupCount(thing));
 		pawn.jobs.jobQueue.EnqueueFirst(haul, JobTag.Misc);
 		EndJobWith(JobCondition.Succeeded);
 	}
