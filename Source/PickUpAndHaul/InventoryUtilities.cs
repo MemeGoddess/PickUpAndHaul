@@ -115,7 +115,11 @@ public static class InventoryUtilities
 				return false;
 			}
 
-			var shouldMerge = comp.GetHashSet().Any(x => x.def == thing.def);
+			// TryAdd can merge into any matching stack. If one is personal, keep this
+			// pickup separate so it stays tracked without unloading the pawn's own items.
+			var hauled = comp.GetHashSet();
+			var shouldMerge = hauled.Any(x => x.def == thing.def)
+				&& !inventory.Any(x => x.def == thing.def && !hauled.Contains(x));
 			// always use splitOff as this avoids needing to touch TryTransferToContainer which behaves very differently to TryAdd in its failure modes
 			var splitThing = thing.SplitOff(countToPickUp);
 			remainingToPickup = thing.stackCount;
