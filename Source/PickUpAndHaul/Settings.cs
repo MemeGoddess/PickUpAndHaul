@@ -20,7 +20,6 @@ public class Settings : ModSettings
 	public static bool ScanForClosestBestDestination => _scanForClosestBestDestination;
 	public static bool StashInsteadOfDropOnNewJob => _stashInsteadOfDropOnNewJob;
 	public static bool StashOnHarvest => _stashOnHarvest;
-	public static bool StashOnRecipeFinish => _stashOnRecipeFinish;
 	public static bool StashOnMiningFinish => _stashOnMiningFinish;
 	public static float MaximumOccupiedCapacityToConsiderHauling => _maximumOccupiedCapacityToConsiderHauling;
 
@@ -37,8 +36,9 @@ public class Settings : ModSettings
 		ls.CheckboxLabeled("PUAH.scanForClosestBestDestination".Translate(), ref _scanForClosestBestDestination, "PUAH.scanForClosestBestDestinationTooltip".Translate());
 		ls.CheckboxLabeled("PUAH.stashInsteadOfDropOnNewJob".Translate(), ref _stashInsteadOfDropOnNewJob, "PUAH.stashInsteadOfDropOnNewJobTooltip".Translate());
 		ls.CheckboxLabeled("PUAH.stashOnHarvest".Translate(), ref _stashOnHarvest, "PUAH.stashOnHarvestTooltip".Translate());
-		ls.CheckboxLabeled("PUAH.stashOnRecipeFinish".Translate(), ref _stashOnRecipeFinish, "PUAH.stashOnRecipeFinishTooltip".Translate());
 		ls.CheckboxLabeled("PUAH.stashOnMiningFinish".Translate(), ref _stashOnMiningFinish, "PUAH.stashOnMiningFinishTooltip".Translate());
+		ls.Label("PUAH.stashOnRecipeFinishRemoved".Translate().Colorize(ColoredText.GeneColor));
+		
 		var minimumFreeInventorySpace = (float)Math.Round((1 - _maximumOccupiedCapacityToConsiderHauling) * 100f);
 		var previousAlignment = Text.Anchor;
 		Text.Anchor = TextAnchor.MiddleRight;
@@ -64,7 +64,7 @@ public class Settings : ModSettings
 		Scribe_Values.Look(ref _scanForClosestBestDestination, "scanForClosestBestDestination", true);
 		Scribe_Values.Look(ref _stashInsteadOfDropOnNewJob, "stashInsteadOfDropOnNewJob", true);
 		Scribe_Values.Look(ref _stashOnHarvest, "stashOnHarvest", true);
-		Scribe_Values.Look(ref _stashOnRecipeFinish, "stashOnRecipeFinish", true);
+		Scribe_Values.Look(ref _stashOnRecipeFinish, "stashOnRecipeFinish", true); // TODO Remove, will keep storing for now until confirmed the new way of doing it is better
 		Scribe_Values.Look(ref _stashOnMiningFinish, "stashOnMiningFinish", true);
 		Scribe_Values.Look(ref _maximumOccupiedCapacityToConsiderHauling, "maximumOccupiedCapacityToConsiderHauling", 0.8f);
 	}

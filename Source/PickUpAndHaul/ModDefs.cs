@@ -39,3 +39,11 @@ public static class WorkGiverDefs
 		}
 	}
 }
+
+[DefOf]
+[SuppressMessage("Style", "IDE1006:Naming Styles", Justification = "Has to match defName")]
+[SuppressMessage("ReSharper", "UnassignedField.Global", Justification = "Auto-populated by rimworld")]
+public static class BillStoreModeDefs
+{
+	public static BillStoreModeDef PUAH_StashToInventoryOption;
+}

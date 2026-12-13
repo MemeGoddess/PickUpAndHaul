@@ -2,6 +2,7 @@ using System.Reflection;
 using HarmonyLib;
 using System.Collections;
 using System.Diagnostics.CodeAnalysis;
+using System.Linq;
 using System.Reflection.Emit;
 using Verse.AI.Group;
 
@@ -12,7 +13,6 @@ static class HarmonyPatches
 {
 	private static readonly PropertyInfo p_StashInsteadOfDropOnNewJob = AccessTools.Property(typeof(Settings), nameof(Settings.StashInsteadOfDropOnNewJob));
 	private static readonly PropertyInfo p_StashOnHarvest = AccessTools.Property(typeof(Settings), nameof(Settings.StashOnHarvest));
-	private static readonly PropertyInfo p_StashOnRecipeFinish = AccessTools.Property(typeof(Settings), nameof(Settings.StashOnRecipeFinish));
 	private static readonly PropertyInfo p_StashOnMiningFinish = AccessTools.Property(typeof(Settings), nameof(Settings.StashOnMiningFinish));
 
 	public static readonly List<(Type, string, PropertyInfo)> knownMethodsWhichTriggerCarryDrops =
@@ -42,8 +42,7 @@ static class HarmonyPatches
 	[
 		// plant harvesting finishing
 		(typeof(JobDriver_PlantWork), nameof(JobDriver_PlantWork.MakeNewToils), p_StashOnHarvest),
-		// recipe bills with "drop on floor" completion mode
-		(typeof(Toils_Recipe), nameof(Toils_Recipe.FinishRecipeAndStartStoringProduct), p_StashOnRecipeFinish),
+
 		// mining results
 		(typeof(Mineable), nameof(Mineable.TrySpawnYield), p_StashOnMiningFinish),
 	];
@@ -119,7 +118,9 @@ static class HarmonyPatches
 		{
 			ApplyTranspilerForEnumerationMethods(harmony, type, methodPrefix, placeItemInInventoryTranspiler, featureFlag);
 		}
-
+		
+		ApplyTranspilerForBillCompletionStashing(harmony, typeof(Toils_Recipe), nameof(Toils_Recipe.FinishRecipeAndStartStoringProduct));
+		
 		harmony.Patch(
 			original: AccessTools.Method(typeof(RecipeWorkerCounter), nameof(RecipeWorkerCounter.CountProducts)),
 			transpiler: new HarmonyMethod(typeof(HarmonyPatches), nameof(AddPendingDropsToBillCount)));
@@ -200,6 +201,93 @@ static class HarmonyPatches
 	}
 
 	private static bool Drop_Prefix(Pawn pawn, Thing thing) => !pawn.HasHauledThingInInventory(thing);
+	
+	public static void ApplyTranspilerForBillCompletionStashing(Harmony harmony, Type type, string methodPrefix)
+	{
+		BulkTranspilerAppliedAtOnce = false;
+		const BindingFlags bindingFlags = BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+		var prefix = $"<{methodPrefix}>";
+		foreach (var methodInfo in type.GetNestedTypes(BindingFlags.NonPublic).SelectMany(x => x.GetMethods(bindingFlags)))
+		{
+			if (methodInfo.IsAbstract || (methodInfo.Name != methodPrefix && !methodInfo.Name.StartsWith(prefix))) 
+				continue;
+			
+			Log.Info($"[PickUpAndHaul] Patching {type.Name}.{methodInfo.Name} for Bill stashing");
+			harmony.Patch(methodInfo, transpiler: new HarmonyMethod(StashToInventoryOnBillFinishTranspiler));
+		}
+	}
+
+
+	private static IEnumerable<CodeInstruction> StashToInventoryOnBillFinishTranspiler(IEnumerable<CodeInstruction> instructions, ILGenerator ilGenerator)
+	{
+		var stashToInventoryOnBillFinish = instructions.ToList();
+		
+		var matcher = new CodeMatcher(stashToInventoryOnBillFinish, ilGenerator);
+		matcher.MatchStartForward([
+			new CodeMatch(OpCodes.Ldloc_1),
+			new CodeMatch(OpCodes.Ldfld, AccessTools.Field(typeof(Job), nameof(Job.bill))),
+			new CodeMatch(OpCodes.Callvirt, AccessTools.Method(typeof(Bill), nameof(Bill.GetStoreMode))),
+			new CodeMatch(OpCodes.Ldsfld, AccessTools.Field(typeof(BillStoreModeDefOf), nameof(BillStoreModeDefOf.DropOnFloor))),
+			new CodeMatch(OpCodes.Bne_Un)
+		]);
+
+		if (matcher.IsInvalid)
+			return stashToInventoryOnBillFinish;
+
+		var loadStoreMode = matcher.Instructions(3);
+		
+		var thingListMatcher = new CodeMatcher(stashToInventoryOnBillFinish, ilGenerator);
+		thingListMatcher.MatchStartForward([
+			new CodeMatch(OpCodes.Ldloc_S),
+			new CodeMatch(OpCodes.Callvirt, AccessTools.PropertyGetter(typeof(List<Thing>), nameof(List<Thing>.Count))),
+			new CodeMatch(OpCodes.Brtrue_S)
+		]);
+
+		if (thingListMatcher.IsInvalid)
+		{
+			Verse.Log.Error("Unable to find ThingList after matching BillStoreModeDef DropOnFloor");
+			return stashToInventoryOnBillFinish;
+		}
+
+		var loadThingList = FishTranspiler.Copy(thingListMatcher.Instruction).ToInstruction();
+
+		var notStashToInventoryModeLabel = ilGenerator.DefineLabel();
+		matcher.Instruction.labels.Add(notStashToInventoryModeLabel);
+
+		matcher.Insert(
+		[
+			.. loadStoreMode,
+			new CodeInstruction(OpCodes.Ldsfld, AccessTools.Field(typeof(BillStoreModeDefs), nameof(BillStoreModeDefs.PUAH_StashToInventoryOption))),
+			new CodeInstruction(OpCodes.Bne_Un, notStashToInventoryModeLabel),
+			
+			loadThingList,
+			new CodeInstruction(OpCodes.Ldloc_0), // Pawn
+			new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(HarmonyPatches), nameof(StashToInventoryOnBillFinish))),
+			new CodeInstruction(OpCodes.Ret)
+			
+		]);
+
+		BulkTranspilerAppliedAtOnce = true;
+		return matcher.Instructions();
+	}
+
+	private static void StashToInventoryOnBillFinish(List<Thing> thingList, Pawn actor)
+	{
+		if (actor == null)
+		{
+			Verse.Log.Error("Pawn finishing bill is null, unable to stash or place items");
+			return;
+		}
+		
+		foreach (var thing in thingList)
+		{
+			if(actor.TryAddItemToInventoryForStashing(thing))
+				continue;
+
+			if(!GenPlace.TryPlaceThing(thing, actor.Position, actor.Map, ThingPlaceMode.Near))
+				Verse.Log.Error($"{actor} could not drop recipe product {thing} near {actor.Position} or in their inventory");
+		}
+	}
 
 	private static void Pawn_InventoryTracker_PostFix(Pawn_InventoryTracker __instance, Thing item) => __instance.pawn.HauledToInventoryComp()?.UnregisterHauledItem(item);
 

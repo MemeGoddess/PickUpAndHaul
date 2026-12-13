@@ -4,7 +4,7 @@ public static class Bill_Count
 {
 	public static int AddCountForPending(bool onlyMechs, RecipeWorkerCounter worker, Bill_Production bill)
 	{
-		if (!Settings.StashOnRecipeFinish)
+		if (bill.GetStoreMode() != BillStoreModeDefs.PUAH_StashToInventoryOption)
 		{
 			return 0;
 		}
@@ -47,7 +47,7 @@ public static class Bill_Count
 
 	public static int AddCountForPendingByThingDefs(Bill_Production bill, List<ThingDef> thingDefs)
 	{
-		if (!Settings.StashOnRecipeFinish)
+		if (bill.GetStoreMode() != BillStoreModeDefs.PUAH_StashToInventoryOption)
 		{
 			return 0;
 		}
