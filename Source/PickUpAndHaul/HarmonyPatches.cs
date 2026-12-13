@@ -614,16 +614,19 @@ static class HarmonyPatches
 			new CodeMatch(OpCodes.Ldarg_1),
 			new CodeMatch(OpCodes.Callvirt),
 			new CodeMatch(OpCodes.Ldfld, AccessTools.Field(typeof(Map), nameof(Map.resourceCounter))),
-			new CodeMatch(OpCodes.Ldloc_0),
-			new CodeMatch(OpCodes.Ldfld, AccessTools.Field(typeof(ThingDefCountClass), nameof(ThingDefCountClass.thingDef))),
-			new CodeMatch(OpCodes.Callvirt),
-			new CodeMatch(OpCodes.Ldarg_0),
-			new CodeMatch(OpCodes.Ldarg_1),
-			new CodeMatch(OpCodes.Ldloc_1),
-			new CodeMatch(OpCodes.Call),
+		]);
+		if (matcher.IsInvalid)
+		{
+			// Using ThrowIfInvalid breaks patching for the entire method which gives false positives for other mods
+			Verse.Log.Error($"[PickUpAndHaul] {original.DeclaringType}:{original.Name} - Unable to find Resource Counter call for patching bill item count - patch 1");
+			return matcher.Instructions();
+		}
+
+		matcher.MatchEndForward([
 			new CodeMatch(OpCodes.Add),
 			new CodeMatch(OpCodes.Ret)
 		]);
+		
 		if (matcher.IsInvalid)
 		{
 			// Using ThrowIfInvalid breaks patching for the entire method which gives false positives for other mods
