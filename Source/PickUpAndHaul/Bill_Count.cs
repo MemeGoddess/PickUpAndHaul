@@ -66,7 +66,7 @@ public static class Bill_Count
 			}
 			foreach (var thing in pawn.inventory.innerContainer)
 			{
-				if (comp.Contains(thing))
+				if (comp.Contains(thing) && thingDefs.Contains(thing.def))
 				{
 					count += thing.stackCount;
 				}

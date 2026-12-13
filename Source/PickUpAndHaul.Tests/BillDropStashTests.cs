@@ -1,5 +1,6 @@
 using DevTools.Testing;
 using DevTools.Testing.Utils;
+using PickUpAndHaul;
 using RimWorld;
 using System.Collections;
 using UnityEngine.Assertions;
@@ -111,6 +112,29 @@ public class BillDropStashTests
 		drugLab = null;
 
 		worker.Destroy();
+	}
+
+	[Test]
+	public void PendingBillCountIncludesOnlyRequestedThingDefs()
+	{
+		var bill = (Bill_Production)componentRecipe.MakeNewBill();
+		bill.SetStoreMode(BillStoreModeDefs.PUAH_StashToInventoryOption);
+		fabricationBench.BillStack.AddBill(bill);
+
+		var requestedThing = ThingMaker.MakeThing(ThingDefOf.Steel);
+		requestedThing.stackCount = 5;
+		var unrelatedThing = ThingMaker.MakeThing(ThingDefOf.WoodLog);
+		unrelatedThing.stackCount = 7;
+
+		Expect.IsTrue(worker.inventory.innerContainer.TryAdd(requestedThing, false));
+		Expect.IsTrue(worker.inventory.innerContainer.TryAdd(unrelatedThing, false));
+		var hauledItems = worker.HauledToInventoryComp();
+		hauledItems.RegisterHauledItem(requestedThing);
+		hauledItems.RegisterHauledItem(unrelatedThing);
+
+		var count = Bill_Count.AddCountForPendingByThingDefs(bill, [ThingDefOf.Steel]);
+
+		Expect.AreEqual(5, count);
 	}
 
 	[Test]
