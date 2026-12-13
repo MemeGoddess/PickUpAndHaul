@@ -25,7 +25,7 @@ public class JobDriver_HaulToInventory : JobDriver
 		yield return Toils_Jump.JumpIf(skipLoading, () => job.targetQueueA.NullOrEmpty());
 		yield return Toils_JobTransforms.ExtractNextTargetFromQueue(TargetIndex.A); //also does count
 
-		yield return CheckForOverencumberedForCombatExtended(pruneQueue, goToStorage);
+		yield return CapacityCheck(pruneQueue, goToStorage);
 		yield return GotoThing();
 		yield return TakeThing();
 		yield return Toils_Jump.JumpIf(pruneQueue, () => !job.targetQueueA.NullOrEmpty());
@@ -202,7 +202,9 @@ public class JobDriver_HaulToInventory : JobDriver
 	/// <summary>
 	/// Skip pickups that exceed CE's current capacity without dropping the rest of the batch.
 	/// </summary>
-	private Toil CheckForOverencumberedForCombatExtended(Toil pruneQueue, Toil goToStorage)
+	public Toil CheckForOverencumberedForCombatExtended() => CapacityCheck(null, null);
+
+	private Toil CapacityCheck(Toil pruneQueue, Toil goToStorage)
 	{
 		var toil = ToilMaker.MakeToil();
 
@@ -229,14 +231,14 @@ public class JobDriver_HaulToInventory : JobDriver
 				return;
 			}
 
-			if (!curJob.targetQueueA.NullOrEmpty())
+			if (pruneQueue != null && !curJob.targetQueueA.NullOrEmpty())
 			{
 				JumpToToil(pruneQueue);
 				return;
 			}
 
 			// Finish the loaded batch before considering a single-item fallback.
-			if (actor.HauledToInventoryComp()?.IsEmpty() == false)
+			if (goToStorage != null && actor.HauledToInventoryComp()?.IsEmpty() == false)
 			{
 				JumpToToil(goToStorage);
 				return;

@@ -135,7 +135,7 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 		}
 
 		var job = JobMaker.MakeJob(JobDefOfs.HaulToInventory, null, storeTarget);   //Things will be in queues
-		if (forced)
+		if (forced && ModCompatibilityCheck.CombatExtendedIsActive)
 		{
 			// Target A advances through the queue. Keep the requested item for the CE check at job time.
 			job.SetTarget(TargetIndex.C, thing);
@@ -193,7 +193,7 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 				continue;
 			}
 
-			var allocatedCount = AllocateThingAtCell(storeCellCapacity, pawn, nextThing, job, pickupLimit);
+			var allocatedCount = AllocatePickup(storeCellCapacity, pawn, nextThing, job, pickupLimit);
 			if (allocatedCount > 0)
 			{
 				lastThing = nextThing;
@@ -337,7 +337,11 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 		|| allocation.Value.allocated.CanStackWith(nextThing)
 		|| HoldMultipleThings_Support.StackableAt(nextThing, allocation.Key.cell, nextThing.Map);
 
-	public static int AllocateThingAtCell(Dictionary<StoreTarget, CellAllocation> storeCellCapacity, Pawn pawn, Thing nextThing, Job job, int count)
+	// Keep the original full-stack API for other mods. The planner needs the actual number queued.
+	public static bool AllocateThingAtCell(Dictionary<StoreTarget, CellAllocation> storeCellCapacity, Pawn pawn, Thing nextThing, Job job)
+		=> AllocatePickup(storeCellCapacity, pawn, nextThing, job, nextThing.stackCount) == nextThing.stackCount;
+
+	private static int AllocatePickup(Dictionary<StoreTarget, CellAllocation> storeCellCapacity, Pawn pawn, Thing nextThing, Job job, int count)
 	{
 		var map = pawn.Map;
 		var allocation = storeCellCapacity.FirstOrDefault(kvp =>
@@ -523,6 +527,13 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 		foundCell = IntVec3.Invalid;
 		return false;
 	}
+
+	// Retained for mods compiled against the original planner.
+	public static float AddedEncumberance(Pawn pawn, Thing thing)
+		=> thing.stackCount * thing.GetStatValue(StatDefOf.Mass) / MassUtility.Capacity(pawn);
+
+	public static int CountPastCapacity(Pawn pawn, Thing thing, float encumberance)
+		=> (int)Math.Ceiling((encumberance - 1) * MassUtility.Capacity(pawn) / thing.GetStatValue(StatDefOf.Mass));
 
 	public static bool TryFindBestBetterNonSlotGroupStorageFor(Thing t, Pawn carrier, Map map, StoragePriority currentPriority, Faction faction, out IHaulDestination haulDestination, bool acceptSamePriority = false)
 	{
