@@ -1,6 +1,5 @@
 using DevTools.Testing;
 using DevTools.Testing.Utils;
-using PickUpAndHaul;
 using RimWorld;
 using System.Collections;
 using Verse;
@@ -73,6 +72,49 @@ public class BillStoreModeTests
 		yield return CookOneMeal(BillStoreModeDefs.PUAH_StashToInventoryOption, expectInventory: true);
 	}
 
+	[Test]
+	public void PendingCountOnlyIncludesTrackedMatchingThingDefs()
+	{
+		var bill = (Bill_Production)DefDatabase<RecipeDef>.GetNamed("CookMealSimple").MakeNewBill();
+		bill.SetStoreMode(BillStoreModeDefs.PUAH_StashToInventoryOption);
+		stove.BillStack.AddBill(bill);
+
+		var granite = ThingDef.Named("BlocksGranite");
+		var marble = ThingDef.Named("BlocksMarble");
+		var productDefs = new List<ThingDef> { granite, marble };
+		var before = Bill_Count.AddCountForPendingByThingDefs(bill, productDefs);
+
+		AddInventoryStack(granite, 3, tracked: true);
+		AddInventoryStack(marble, 5, tracked: true);
+		AddInventoryStack(ThingDefOf.WoodLog, 7, tracked: true);
+		AddInventoryStack(granite, 11, tracked: false);
+
+		var added = Bill_Count.AddCountForPendingByThingDefs(bill, productDefs) - before;
+
+		if (added != 8)
+		{
+			Test.Fail($"Expected 8 pending products, got {added}");
+		}
+	}
+
+	private void AddInventoryStack(ThingDef def, int count, bool tracked)
+	{
+		var thing = ThingMaker.MakeThing(def);
+		thing.stackCount = count;
+
+		if (!cook.inventory.innerContainer.TryAdd(thing, false))
+		{
+			thing.Destroy();
+			Test.Fail($"Could not add {count} {def.defName} to test inventory");
+			return;
+		}
+
+		if (tracked)
+		{
+			cook.HauledToInventoryComp().RegisterHauledItem(thing);
+		}
+	}
+
 	private IEnumerator CookOneMeal(BillStoreModeDef storeMode, bool expectInventory)
 	{
 		var mealsBeforeCooking = map.listerThings.ThingsOfDef(ThingDefOf.MealSimple).ToHashSet();
@@ -86,8 +128,8 @@ public class BillStoreModeTests
 		{
 			meal = cook.inventory.innerContainer
 				.FirstOrDefault(thing => thing.def == ThingDefOf.MealSimple)
-			       ?? map.listerThings.ThingsOfDef(ThingDefOf.MealSimple)
-				       .FirstOrDefault(thing => thing.Spawned && !mealsBeforeCooking.Contains(thing));
+				   ?? map.listerThings.ThingsOfDef(ThingDefOf.MealSimple)
+					   .FirstOrDefault(thing => thing.Spawned && !mealsBeforeCooking.Contains(thing));
 			return meal != null;
 		}, GenDate.TicksPerHour * 2);
 
@@ -107,7 +149,7 @@ public class BillStoreModeTests
 			}
 		}
 		else if (!map.listerThings.ThingsOfDef(ThingDefOf.MealSimple)
-		         .Any(thing => thing.Spawned && !mealsBeforeCooking.Contains(thing)))
+				 .Any(thing => thing.Spawned && !mealsBeforeCooking.Contains(thing)))
 		{
 			Test.Fail("The cooked meal was not left on the ground");
 		}
