@@ -538,7 +538,7 @@ static class HarmonyPatches
 		Pawn pawn // this parameter must be last to simplify IL patching
 		)
 	{
-		if (pawn == null || !pawn.TryAddItemToInventoryForStashing(thing))
+		if (pawn == null || pawn.IsWildMan() || !pawn.TryAddItemToInventoryForStashing(thing))
 		{
 			return GenPlace.TryPlaceThing(thing, center, map, mode, placedAction, extraValidator, rot, squareRadius);
 		}
@@ -559,7 +559,7 @@ static class HarmonyPatches
 		Pawn pawn // this parameter must be last to simplify IL patching
 		)
 	{
-		if (pawn == null || !pawn.TryAddItemToInventoryForStashing(thing))
+		if (pawn == null || pawn.IsWildMan() || !pawn.TryAddItemToInventoryForStashing(thing))
 		{
 			return GenPlace.TryPlaceThing(thing, center, map, mode, out lastResultingThing, placedAction, extraValidator, rot, squareRadius);
 		}
