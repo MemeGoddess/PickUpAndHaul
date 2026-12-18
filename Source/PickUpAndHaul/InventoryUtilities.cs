@@ -75,7 +75,10 @@ public static class InventoryUtilities
 				return false;
 			}
 
-			var countToPickUp = Mathf.Min(pickupCount, MassUtility.CountToPickUpUntilOverEncumbered(pawn, thing));
+			// the vanilla count divides by the mass, so a weightless thing would come back as a negative count
+			var countToPickUp = thing.GetStatValue(StatDefOf.Mass) <= 0f
+				? pickupCount
+				: Mathf.Min(pickupCount, MassUtility.CountToPickUpUntilOverEncumbered(pawn, thing));
 			if (ModCompatibilityCheck.CombatExtendedIsActive)
 			{
 				countToPickUp = CompatHelper.CanFitInInventory(pawn, thing);
