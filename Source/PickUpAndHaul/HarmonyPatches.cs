@@ -14,7 +14,8 @@ static class HarmonyPatches
 	private static readonly PropertyInfo p_StashInsteadOfDropOnNewJob = AccessTools.Property(typeof(Settings), nameof(Settings.StashInsteadOfDropOnNewJob));
 	private static readonly PropertyInfo p_StashOnHarvest = AccessTools.Property(typeof(Settings), nameof(Settings.StashOnHarvest));
 	private static readonly PropertyInfo p_StashOnMiningFinish = AccessTools.Property(typeof(Settings), nameof(Settings.StashOnMiningFinish));
-
+	private static MethodInfo CEIsItemQuestLockedMethod;
+	private static bool CE_CheckingInventory = false;
 	public static readonly List<(Type, string, PropertyInfo)> knownMethodsWhichTriggerCarryDrops =
 	[
 		// start of job, do not drop carried things
@@ -70,6 +71,33 @@ static class HarmonyPatches
 
 			harmony.Patch(original: AccessTools.Method(typeof(PawnUtility), nameof(PawnUtility.CanPickUp)),
 				prefix: new HarmonyMethod(typeof(HarmonyPatches), nameof(CanBeMadeToDropStuff)));
+		}
+		else
+		{
+			var util_holdTracker = AccessTools.TypeByName("CombatExtended.Utility_HoldTracker");
+			var util_loadouts = AccessTools.TypeByName("CombatExtended.Utility_Loadouts");
+			var iTab_inventory = AccessTools.TypeByName("CombatExtended.ITab_Inventory");
+			
+			var getAnythingForDrop = AccessTools.Method(util_holdTracker, "GetAnythingForDrop", [typeof(Pawn), typeof(Thing).MakeByRefType(), typeof(int).MakeByRefType()]);
+			harmony.Patch(original: getAnythingForDrop,
+				prefix: AccessTools.Method(typeof(HarmonyPatches), nameof(CE_GetAnythingForDrop_Prefix)),
+				finalizer: AccessTools.Method(typeof(HarmonyPatches), nameof(CE_GetAnythingForDrop_Finalizer)));
+
+			var getExcessEquipment = AccessTools.Method(util_holdTracker, "GetExcessEquipment");
+			harmony.Patch(original: getExcessEquipment,
+				prefix: AccessTools.Method(typeof(HarmonyPatches), nameof(CE_GetAnythingForDrop_Prefix)),
+				finalizer: AccessTools.Method(typeof(HarmonyPatches), nameof(CE_GetAnythingForDrop_Finalizer)));
+			
+			var getExcessThing = AccessTools.Method(util_holdTracker, "GetExcessThing");
+			harmony.Patch(original: getExcessThing,
+				prefix: AccessTools.Method(typeof(HarmonyPatches), nameof(CE_GetAnythingForDrop_Prefix)),
+				finalizer: AccessTools.Method(typeof(HarmonyPatches), nameof(CE_GetAnythingForDrop_Finalizer)));
+			
+			harmony.Patch(original: AccessTools.Method(util_loadouts, "IsItemQuestLocked"),
+				prefix: AccessTools.Method(typeof(HarmonyPatches), nameof(CE_IsItemQuestLocked)));
+			
+			harmony.Patch(original: AccessTools.Method(iTab_inventory, "DrawThingRowCE"),
+				transpiler: new HarmonyMethod(typeof(HarmonyPatches), nameof(GearTabHighlightTranspiler)));
 		}
 
 		harmony.Patch(original: AccessTools.Method(typeof(JobGiver_DropUnusedInventory), nameof(JobGiver_DropUnusedInventory.TryGiveJob)),
@@ -201,6 +229,7 @@ static class HarmonyPatches
 	}
 
 	private static bool Drop_Prefix(Pawn pawn, Thing thing) => !pawn.HasHauledThingInInventory(thing);
+	
 	
 	public static void ApplyTranspilerForBillCompletionStashing(Harmony harmony, Type type, string methodPrefix)
 	{
@@ -345,6 +374,21 @@ static class HarmonyPatches
 		return false;
 	}
 
+	public static void CE_GetAnythingForDrop_Prefix() => CE_CheckingInventory = true;
+	public static void CE_GetAnythingForDrop_Finalizer() => CE_CheckingInventory = false;
+	public static bool CE_IsItemQuestLocked(Pawn pawn, Thing thing, ref bool __result)
+	{
+		if (!CE_CheckingInventory)
+			return true;
+		
+		var comp = pawn.HauledToInventoryCompField;
+		if (comp == null)
+			return true;
+		
+		__result = comp.Contains(thing);
+		return false;
+	}
+
 	public static bool SkipCorpses_Prefix(WorkGiver_Haul __instance, ref bool __result, Pawn pawn)
 	{
 		if (__instance is not WorkGiver_HaulCorpses)
@@ -374,7 +418,7 @@ static class HarmonyPatches
 	//private void DrawThingRow(ref float y, float width, Thing thing, bool inventory = false)
 	public static IEnumerable<CodeInstruction> GearTabHighlightTranspiler(IEnumerable<CodeInstruction> instructions, MethodBase method)
 	{
-		var ColorWhite = AccessTools.PropertyGetter(typeof(Color), nameof(Color.white));
+		var texButtonDrop = AccessTools.Field(typeof(TexButton), nameof(TexButton.Drop));
 		var state = 0;
 		foreach (var i in instructions)
 		{
@@ -390,13 +434,17 @@ static class HarmonyPatches
 					yield return FishTranspiler.Call(GetTipForHauled);
 					break;
 				// Color color = flag ? Color.grey : Color.white;
-				case 1 when i.Calls(ColorWhite):
+				case 1 when i.LoadsField(texButtonDrop):
 					state += 1;
 					// GetColorForHauled(pawn,thing)
+					yield return i;
 					yield return FishTranspiler.This;
 					yield return FishTranspiler.CallPropertyGetter(typeof(ITab_Pawn_Gear), nameof(ITab_Pawn_Gear.SelPawnForGear));
 					yield return FishTranspiler.Argument(method, "thing");
 					yield return FishTranspiler.Call(GetColorForHauled);
+					break;
+				case 2:
+					state += 1;
 					break;
 				default:
 					yield return i;
@@ -404,7 +452,7 @@ static class HarmonyPatches
 			}
 		}
 
-		if (state != 2)
+		if (state != 3)
 		{
 			Verse.Log.Warning("[PickUpAndHaul] Failed to patch ITab_Pawn_Gear.DrawThingRow. This is only used for coloring and totally harmless, but you might wanna know anyway");
 		}

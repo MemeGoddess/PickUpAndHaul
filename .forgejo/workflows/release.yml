@@ -5,6 +5,7 @@ on:
     branches:
       - "main"
       - "master"
+      - "compat/*"
   workflow_dispatch:
     inputs:
       release-chore:

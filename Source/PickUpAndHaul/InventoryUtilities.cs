@@ -58,11 +58,9 @@ public static class InventoryUtilities
 				return false;
 			}
 
-			if (!Settings.AllowCorpses && thing is Corpse
-			    || pawn.IsQuestLodger()
-			    // tryAdd can fail but absorb stack count, so verify the entire stack can fit
-			    || inventory.Count >= inventory.maxStacks
-			   )
+		if (!Settings.AllowCorpses && thing is Corpse
+		    || pawn.IsQuestLodger()
+		   )
 			{
 				Log.Message($"{pawn} can't put {thing} into inventory");
 				return false;
@@ -84,8 +82,8 @@ public static class InventoryUtilities
 				countToPickUp = CompatHelper.CanFitInInventory(pawn, thing);
 			}
 			// non-player pawns might have reduced the stack-count
-			countToPickUp = Mathf.Min(countToPickUp, thing.stackCount);
-			if (countToPickUp <= 0)
+		countToPickUp = Mathf.Min(countToPickUp, thing.stackCount);
+		if (countToPickUp <= 0)
 			{
 				remainingToPickup = 0;
 				if (tooHeavyMsg)
@@ -96,8 +94,26 @@ public static class InventoryUtilities
 				return false;
 			}
 
-			var shouldMerge = comp.GetHashSet().Any(x => x.def == thing.def);
-			// always use splitOff as this avoids needing to touch TryTransferToContainer which behaves very differently to TryAdd in its failure modes
+		var shouldMerge = comp.GetHashSet().Any(x => x.def == thing.def);
+		// ThingOwner.TryAdd merges before checking maxStacks. At the stack limit, allow only
+		// complete merges; otherwise a failed TryAdd can still absorb part of the split stack.
+		if (inventory.Count >= inventory.maxStacks)
+		{
+			if (!shouldMerge)
+			{
+				return false;
+			}
+
+			var mergeCapacity = inventory
+				.Where(existing => existing.CanStackWith(thing))
+				.Sum(existing => Math.Max(0, existing.def.stackLimit - existing.stackCount));
+			if (mergeCapacity < countToPickUp)
+			{
+				return false;
+			}
+		}
+
+		// always use splitOff as this avoids needing to touch TryTransferToContainer which behaves very differently to TryAdd in its failure modes
 			var splitThing = thing.SplitOff(countToPickUp);
 			remainingToPickup = thing.stackCount;
 			if (!inventory.TryAdd(splitThing, shouldMerge))
