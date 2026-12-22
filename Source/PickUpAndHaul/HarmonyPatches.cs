@@ -100,6 +100,19 @@ static class HarmonyPatches
 				transpiler: new HarmonyMethod(typeof(HarmonyPatches), nameof(GearTabHighlightTranspiler)));
 		}
 
+		if (ModCompatibilityCheck.NiceInventoryIsActive)
+		{
+			var inventoryItemType = AccessTools.TypeByName("NiceInventoryTab.InventoryItem");
+			var newInventoryItemType = AccessTools.TypeByName("NiceInventoryTab.NewInventoryItem");
+			var oldDraw = AccessTools.Method(inventoryItemType, "DrawIcon");
+			var newDraw = AccessTools.Method(newInventoryItemType, "Draw");
+
+			harmony.Patch(original: oldDraw,
+				transpiler: AccessTools.Method(typeof(HarmonyPatches), nameof(NiceInv_DrawIcon_Transpiler)));
+			harmony.Patch(original: newDraw,
+				transpiler: AccessTools.Method(typeof(HarmonyPatches), nameof(NiceInv_DrawIcon_Transpiler)));
+		}
+
 		harmony.Patch(original: AccessTools.Method(typeof(JobGiver_DropUnusedInventory), nameof(JobGiver_DropUnusedInventory.TryGiveJob)),
 			postfix: new HarmonyMethod(typeof(HarmonyPatches), nameof(DropUnusedInventory_PostFix)));
 
@@ -387,6 +400,47 @@ static class HarmonyPatches
 		
 		__result = comp.Contains(thing);
 		return false;
+	}
+
+	public static IEnumerable<CodeInstruction> NiceInv_DrawIcon_Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase method)
+	{
+		const string errorMessage =
+			"[PickUpAndHaul] Failed to patch Nice Inventory. This is only used for coloring and totally harmless, but you might wanna know anyway\n{0}";
+		var codeInstructions = instructions.ToList();
+		var inventoryItemType = method.DeclaringType;
+		if (inventoryItemType == null)
+		{
+			Verse.Log.Error(errorMessage.Formatted("Unable to find 'NiceInventoryTab.InventoryItem' type"));
+			return codeInstructions;
+		}
+		var field = inventoryItemType.Name.Contains("NewInventoryItem") ? "item" : "Item";
+		
+		var assetsType = AccessTools.TypeByName("NiceInventoryTab.Assets");
+		var labelShadowed = AccessTools.Method(assetsType, "LabelShadowed");
+		
+		var ColorWhite = AccessTools.PropertyGetter(typeof(Color), nameof(Color.white));
+		
+		var matcher = new CodeMatcher(codeInstructions);
+
+		matcher.MatchStartForward(new CodeMatch(x => x.Calls(labelShadowed)));
+		matcher.MatchStartBackwards(new CodeMatch(x => x.Calls(ColorWhite)));
+
+		if (matcher.IsInvalid)
+		{
+			Verse.Log.Error(errorMessage.Formatted("Unable to find `Color.white` to inject at"));
+			return codeInstructions;
+		}
+
+		matcher.RemoveInstruction();
+		matcher.InsertAndAdvance([
+			FishTranspiler.This,
+			FishTranspiler.LoadField(inventoryItemType, "pawn"),
+			FishTranspiler.This,
+			FishTranspiler.LoadField(inventoryItemType, field),
+			FishTranspiler.Call(GetColorForHauled)
+		]);
+
+		return matcher.Instructions();
 	}
 
 	public static bool SkipCorpses_Prefix(WorkGiver_Haul __instance, ref bool __result, Pawn pawn)
