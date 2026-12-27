@@ -79,7 +79,9 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 			|| pawn.GetComp<CompHauledToInventory>() is null // Misc. Robots compatibility
 															 // See https://github.com/catgirlfighter/RimWorld_CommonSense/blob/master/Source/CommonSense11/CommonSense/OpportunisticTasks.cs#L129-L140
 			|| !thing.IsNotCorpseOrAllowed() //This WorkGiver gets hijacked by AllowTool and expects us to urgently haul corpses.
-			|| MassUtility.WillBeOverEncumberedAfterPickingUp(pawn, thing, 1)) //https://github.com/Mehni/PickUpAndHaul/pull/18
+			|| (ModCompatibilityCheck.CombatExtendedIsActive 
+				? CompatHelper.CanFitInInventory(pawn, thing) == 0 
+				: MassUtility.WillBeOverEncumberedAfterPickingUp(pawn, thing, 1))) //https://github.com/Mehni/PickUpAndHaul/pull/18
 		{
 			return HaulAIUtility.HaulToStorageJob(pawn, thing, forced);
 		}
