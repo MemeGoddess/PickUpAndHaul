@@ -45,7 +45,8 @@ public static class InventoryUtilities
 			return pawn.TryAddItemToInventory(thing, thing.stackCount, out _);
 		}
 
-		public bool TryAddItemToInventory(Thing thing, int pickupCount, out int remainingToPickup, bool tooHeavyMsg = true)
+		public bool TryAddItemToInventory(Thing thing, int pickupCount, out int remainingToPickup,
+			bool tooHeavyMsg = true)
 		{
 			remainingToPickup = 0;
 			var inventory = pawn.inventory.innerContainer;
@@ -81,6 +82,7 @@ public static class InventoryUtilities
 			{
 				countToPickUp = CompatHelper.CanFitInInventory(pawn, thing);
 			}
+
 			// non-player pawns might have reduced the stack-count
 			countToPickUp = Mathf.Min(countToPickUp, thing.stackCount);
 			if (countToPickUp <= 0)
@@ -94,19 +96,39 @@ public static class InventoryUtilities
 				return false;
 			}
 
+			// maxStacks can cause TryAdd to lose some of the stack
+			var shouldMerge = comp.GetHashSet().Any(x => x.def == thing.def);
+			if (inventory.Count >= inventory.maxStacks)
+			{
+				if (!shouldMerge)
+				{
+					return false;
+				}
+
+				var mergeCapacity = inventory
+					.Where(existing => existing.CanStackWith(thing))
+					.Sum(existing => Math.Max(0, existing.def.stackLimit - existing.stackCount));
+				if (mergeCapacity < countToPickUp)
+				{
+					return false;
+				}
+			}
+			
 			// always use splitOff as this avoids needing to touch TryTransferToContainer which behaves very differently to TryAdd in its failure modes
 			var splitThing = thing.SplitOff(countToPickUp);
 			Log.Message($"{pawn} checking to merge {splitThing} into existing stacks");
 			// manually handle merging, as the ThingOwner API does not permit determining where the merged stacks went or if a new item is added
 			// this ensures non-hauled stacks are left untouched
-			for (var i = inventory.Count - 1; i >= 0 ; i--)
+			for (var i = inventory.Count - 1; i >= 0; i--)
 			{
 				var inventoryThing = inventory[i];
 				var count = splitThing.stackCount;
-				if (inventoryThing.def != splitThing.def || !comp.Contains(inventoryThing) || !inventoryThing.TryAbsorbStack(splitThing, true))
+				if (inventoryThing.def != splitThing.def || !comp.Contains(inventoryThing) ||
+				    !inventoryThing.TryAbsorbStack(splitThing, true))
 				{
 					continue;
 				}
+
 				Log.Message($"{pawn} inventoryThing:{inventoryThing} absorbed:{count - splitThing.stackCount}");
 				if (splitThing.stackCount <= 0 || splitThing.Destroyed)
 				{
@@ -127,8 +149,10 @@ public static class InventoryUtilities
 					// this *really* shouldn't happen, but drop to the floor to stop the resource from disappearing
 					if (splitThing.stackCount > 0)
 					{
-						Log.Message($"{pawn} failed to stash {splitThing}:{splitThing.stackCount} into inventory, dropping to ground");
-						GenPlace.TryPlaceThing(splitThing, pawn.Position, pawn.Map, ThingPlaceMode.Near, out var placed);
+						Log.Message(
+							$"{pawn} failed to stash {splitThing}:{splitThing.stackCount} into inventory, dropping to ground");
+						GenPlace.TryPlaceThing(splitThing, pawn.Position, pawn.Map, ThingPlaceMode.Near,
+							out var placed);
 					}
 					else
 					{
