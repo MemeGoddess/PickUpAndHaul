@@ -25,6 +25,9 @@
 		<li>brrainz.harmony</li>
 	</loadAfter>
 	<url>https://ludeon.com/forums/index.php?topic=35832</url>
+	<incompatibleWith>
+		<li>Mehni.PickUpAndHaul</li>
+	</incompatibleWith>
 	<description>"Greatest hauling mod ever" - Chicken Plucker
 
 	 v1.1.2¼
