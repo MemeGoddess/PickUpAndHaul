@@ -32,7 +32,7 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 	}
 
 	/// <summary>
-	/// GetClosestAndRemove depends on this being sorted from furthest to closest
+	/// Returns work candidates sorted from furthest to closest to the pawn.
 	/// </summary>
 	public static List<Thing> SortedHaulables(Pawn pawn)
 	{
@@ -147,10 +147,9 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 		var haulUrgentlyDesignation = DesignationDefs.HaulUrgentlyDesignation;
 		var isUrgent = ModCompatibilityCheck.AllowToolIsActive && designationManager.DesignationOn(thing)?.def == haulUrgentlyDesignation;
 
-		// list should be considered cachable, so copy it into a local list preserving sorting but filter out the item
-		var haulablesRelativeToPawn = SortedHaulables(pawn);
-		var haulables = new List<Thing>(haulablesRelativeToPawn);
+		var haulables = new List<Thing>(map.listerHaulables.ThingsPotentiallyNeedingHauling());
 		haulables.Remove(thing);
+		var nearbySearch = new NearbyHaulSearch(haulables, distanceToSearchMore);
 
 		var nextThing = thing;
 		var lastThing = thing;
@@ -196,8 +195,8 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 				}
 			}
 		}
-		while ((nextThing = GetClosestAndRemove(lastThing.Position, map, haulables, PathEndMode.ClosestTouch,
-			       traverseParms, distanceToSearchMore, Validator)) != null);
+		while ((nextThing = nearbySearch.TakeClosest(lastThing.Position, map, PathEndMode.ClosestTouch,
+		       traverseParms, Validator)) != null);
 
 		skipCells = null;
 		skipThings = null;
@@ -257,29 +256,49 @@ public partial class WorkGiver_HaulToInventory : WorkGiver_HaulGeneral
 			return null;
 		}
 
-		var maxDistanceSquared = maxDistance * maxDistance;
-		// list is sorted from furthest to closest, this allows pruning from the end of the list efficiently
-		for (var i = sortedSearchSet.Count - 1; i >= 0; i--)
+		return new NearbyHaulSearch(sortedSearchSet, maxDistance).TakeClosest(center, map, peMode, traverseParams, validator);
+	}
+
+	private sealed class NearbyHaulSearch(List<Thing> candidates, float maxDistance)
+	{
+		private readonly List<Thing> nearby = new();
+		private readonly ReverseThingPositionComparer comparer = new() { rootCell = IntVec3.Invalid };
+		private readonly float maxDistanceSquared = maxDistance * maxDistance;
+
+		internal Thing TakeClosest(IntVec3 center, Map map, PathEndMode peMode, TraverseParms traverseParams, Predicate<Thing> validator)
 		{
-			var candidate = sortedSearchSet[i];
-			sortedSearchSet.RemoveAt(i);
-			if ((center - candidate.Position).LengthHorizontalSquared > maxDistanceSquared)
+			if (comparer.rootCell != center)
 			{
-				break;
+				// A later pickup can bring previously distant items into range. Leave them in
+				// the candidate list and only sort the items around the current stop.
+				comparer.rootCell = center;
+				nearby.Clear();
+				foreach (var candidate in candidates)
+				{
+					if (candidate.Spawned && (center - candidate.Position).LengthHorizontalSquared <= maxDistanceSquared)
+					{
+						nearby.Add(candidate);
+					}
+				}
+				nearby.Sort(comparer);
 			}
 
-			if (!map.reachability.CanReach(center, candidate, peMode, traverseParams))
+			// The center can stay the same if storage allocation rejected the last pickup.
+			// Reuse the remaining order in that case.
+			while (nearby.Count > 0)
 			{
-				continue;
+				var candidate = nearby[^1];
+				nearby.RemoveAt(nearby.Count - 1);
+				candidates.Remove(candidate);
+				if (map.reachability.CanReach(center, candidate, peMode, traverseParams)
+				    && (validator == null || validator(candidate)))
+				{
+					return candidate;
+				}
 			}
 
-			if (validator == null || validator(candidate))
-			{
-				return candidate;
-			}
+			return null;
 		}
-
-		return null;
 	}
 
 	public class CellAllocation(Thing a, int c): IPositionable

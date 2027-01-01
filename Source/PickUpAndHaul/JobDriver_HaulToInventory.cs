@@ -141,7 +141,7 @@ public class JobDriver_HaulToInventory : JobDriver
 			debugName = nameof(FindMoreToHaul),
 			initAction = () =>
 			{
-				var haulables = WorkGiver_HaulToInventory.SortedHaulables(pawn);
+				var haulables = new List<Thing>(pawn.Map.listerHaulables.ThingsPotentiallyNeedingHauling());
 
 				Job haulMoreJob = null;
 				var haulMoreThing = WorkGiver_HaulToInventory.GetClosestAndRemove(pawn.Position, pawn.Map, haulables, PathEndMode.ClosestTouch,
