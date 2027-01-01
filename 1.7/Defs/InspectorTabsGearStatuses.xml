@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+    <!-- Inspector Tabs checks the exact inventory stack against our tracked haul items. -->
+    <UIRethemed.InspectorTabs.GearStatusDef MayRequire="LazyFridayStudio.UIRethemed.InspectorTabs">
+        <defName>PUAH_PendingHaul</defName>
+        <mod>Memegoddess.PickUpAndHaul</mod>
+        <labelKey>PUAH.InspectorTabs.PendingHaul</labelKey>
+        <descriptionKey>PUAH.InspectorTabs.PendingHaulDescription</descriptionKey>
+        <places>
+            <li>Inventory</li>
+        </places>
+        <when>PickUpAndHaul.InventoryUtilities.HasHauledThingInInventory</when>
+        <color>TextRed</color>
+        <glow>true</glow>
+        <suffixKey>PUAH.InspectorTabs.PendingHaul</suffixKey>
+    </UIRethemed.InspectorTabs.GearStatusDef>
+</Defs>
