@@ -299,3 +299,4 @@ __pycache__/
 *.odx.cs
 *.xsd.cs
 /Assemblies/0Harmony.xml
+notes/
